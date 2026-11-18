@@ -6,6 +6,10 @@ rem  Double-click this if the app shows a banner saying your game has changed.
 rem  It checks whether predictions are still correct, and offers to fix what can
 rem  be fixed without editing code.
 rem
+rem  It repairs the Steam branch you have installed (main or beta), and only that
+rem  one: each branch keeps its own tables and baselines. To repair the other,
+rem  switch branches in Steam and run this again.
+rem
 rem  Everything it does is also available as commands - see the bottom of
 rem  `sts2seed --help`, and docs\PATCH_RECOVERY.md for the full runbook.
 rem ---------------------------------------------------------------------------
@@ -47,6 +51,8 @@ if errorlevel 1 (
 )
 
 echo.
+echo Checking the Steam branch you have installed. The other branch is left alone;
+echo switch branches in Steam and run this again to repair that one.
 %CLI% --doctor
 rem --doctor exits 0 when nothing is broken, 2 when something is.
 if not errorlevel 1 goto :verify

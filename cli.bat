@@ -52,6 +52,9 @@ echo       sts2seed --help              everything it can do
 echo       sts2seed --list              relics, cards, bosses, events you can search for
 echo       sts2seed --explain ^<SEED^>     break down one seed
 echo.
+echo   Predicts for the Steam branch you have installed. Add --branch main
+echo   or --branch beta to any search or --explain to pick the other one.
+echo.
 echo   After a game update:
 echo       sts2seed --doctor            is anything broken, and what fixes it
 echo       sts2seed --verify-history    check against runs you have played
