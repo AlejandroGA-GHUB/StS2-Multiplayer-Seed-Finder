@@ -42,8 +42,8 @@ public static class AllStarPayload
     /// Today the pool holds only Uncommons and Rares, so it removes nothing, but the game's rule
     /// is the exclusion and this should keep matching it if the pool ever grows a Basic.
     /// </summary>
-    public static CardEntry[] Pool(UnlockState? unlocks = null, bool isMultiplayer = true) =>
-        CardRewardGenerator.OfferableColorlessPool(unlocks, isMultiplayer);
+    public static CardEntry[] Pool(GameRules rules, UnlockState? unlocks = null, bool isMultiplayer = true) =>
+        CardRewardGenerator.OfferableColorlessPool(rules, unlocks, isMultiplayer);
 
     /// <summary>
     /// The five cards this player starts with, in the order they are drawn. Repeats are
@@ -55,13 +55,14 @@ public static class AllStarPayload
     /// of it when they are on. <see cref="RunModifiers.PriorRewardDraws"/> works it out.
     /// </param>
     public static CardEntry[] Predict(
+        GameRules rules,
         ulong runSeed,
         int playerSlotIndex,
         UnlockState? unlocks = null,
         bool isMultiplayer = true,
         int priorRewardDraws = 0)
     {
-        var pool = Pool(unlocks, isMultiplayer);
+        var pool = Pool(rules, unlocks, isMultiplayer);
         if (pool.Length == 0) return [];
 
         var rng = CardRewardGenerator.RewardsRng(runSeed, playerSlotIndex);

@@ -42,8 +42,8 @@ public static class SpecializedPayload
     /// the game's rule is the exclusion and this should keep matching it if a pool ever grows.
     /// </summary>
     public static CardEntry[] Pool(
-        Character character, UnlockState? unlocks = null, bool isMultiplayer = true) =>
-        CardRewardGenerator.OfferablePool(character, unlocks, isMultiplayer);
+        GameRules rules, Character character, UnlockState? unlocks = null, bool isMultiplayer = true) =>
+        CardRewardGenerator.OfferablePool(rules, character, unlocks, isMultiplayer);
 
     /// <summary>
     /// The card this player starts with five of, or null when the pool is empty.
@@ -54,6 +54,7 @@ public static class SpecializedPayload
     /// <see cref="RunModifiers.PriorRewardDraws"/>, which is what works that out.
     /// </summary>
     public static CardEntry? Predict(
+        GameRules rules,
         ulong runSeed,
         int playerSlotIndex,
         Character character,
@@ -61,7 +62,7 @@ public static class SpecializedPayload
         bool isMultiplayer = true,
         int priorRewardDraws = 0)
     {
-        var pool = Pool(character, unlocks, isMultiplayer);
+        var pool = Pool(rules, character, unlocks, isMultiplayer);
         if (pool.Length == 0) return null;
 
         var rng = CardRewardGenerator.RewardsRng(runSeed, playerSlotIndex);

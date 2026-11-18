@@ -10,6 +10,9 @@ public enum Ancient { Darv, Nonupeipe, Orobas, Pael, Tanx, Tezcatara, Vakuu }
 /// </summary>
 public sealed record AncientContext
 {
+    /// <summary>The game branch, whose shuffle the offers are dealt with.</summary>
+    public required GameRules Rules { get; init; }
+
     /// <summary>Tezcatara adds Nutritious Soup when your deck still holds a basic Strike.</summary>
     public bool DeckHasBasicStrike { get; init; } = true;
 
@@ -73,7 +76,7 @@ public static class AncientOffers
         var rng = new Rng(RngSeed(runSeed, playerSlotIndex, ancient));
         var options = ancient switch
         {
-            Ancient.Vakuu => Vakuu(rng),
+            Ancient.Vakuu => Vakuu(rng, ctx),
             Ancient.Tanx => Tanx(rng, ctx),
             Ancient.Nonupeipe => Nonupeipe(rng, ctx),
             Ancient.Tezcatara => Tezcatara(rng, ctx),
@@ -162,14 +165,14 @@ public static class AncientOffers
     // ---- The per-Ancient draw sequences -------------------------------------------------
 
     /// <summary>Three independent pools, each shuffled, first entry of each taken.</summary>
-    private static List<string> Vakuu(Rng rng)
+    private static List<string> Vakuu(Rng rng, AncientContext ctx)
     {
         var p1 = AncientData.VakuuPool1.ToList();
         var p2 = AncientData.VakuuPool2.ToList();
         var p3 = AncientData.VakuuPool3.ToList();
-        Shuffle(p1, rng);
-        Shuffle(p2, rng);
-        Shuffle(p3, rng);
+        ctx.Rules.Shuffle(rng, p1);
+        ctx.Rules.Shuffle(rng, p2);
+        ctx.Rules.Shuffle(rng, p3);
         return new List<string> { p1[0], p2[0], p3[0] };
     }
 
@@ -178,7 +181,7 @@ public static class AncientOffers
     {
         var pool = AncientData.TanxBaseOptionPool.ToList();
         if (ctx.DeckHasThreeInstinctCards) pool.Add(AncientData.TanxTriBoomerangOption[0]);
-        Shuffle(pool, rng);
+        ctx.Rules.Shuffle(rng, pool);
         return pool.Take(3).ToList();
     }
 
@@ -186,7 +189,7 @@ public static class AncientOffers
     {
         var pool = AncientData.NonupeipeOptionPool.ToList();
         if (ctx.DeckHasFourSwiftCards) pool.Add(AncientData.NonupeipeBeautifulBraceletEventOption[0]);
-        Shuffle(pool, rng);
+        ctx.Rules.Shuffle(rng, pool);
         return pool.Take(3).ToList();
     }
 
@@ -269,7 +272,7 @@ public static class AncientOffers
             };
             if (allowed) picks.Add(rng.NextItem(relics)!);
         }
-        Shuffle(picks, rng);
+        ctx.Rules.Shuffle(rng, picks);
 
         if (rng.NextBool())
         {
@@ -280,7 +283,6 @@ public static class AncientOffers
         return picks.Take(3).ToList();
     }
 
-    private static void Shuffle<T>(List<T> list, Rng rng) => rng.UnstableShuffle(list);
 
     // ---- Naming ------------------------------------------------------------------------
 

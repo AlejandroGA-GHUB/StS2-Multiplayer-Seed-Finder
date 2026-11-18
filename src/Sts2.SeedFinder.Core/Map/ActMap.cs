@@ -29,11 +29,11 @@ public sealed class ActMap
 
     /// <summary>
     /// The lowest row each restricted type may sit on. Rest sites start one row below elites
-    /// since v0.113 (both were row 6 before), so a short act still has room for its rests.
+    /// on beta (v0.113); on main (v0.111) both are row 6.
     /// </summary>
-    private static int LowestRow(MapPointType type) => type switch
+    private int LowestRow(MapPointType type) => type switch
     {
-        MapPointType.RestSite => 5,
+        MapPointType.RestSite => Rules.NewMapRules ? 5 : 6,
         MapPointType.Elite => 6,
         _ => 0,
     };
@@ -62,12 +62,14 @@ public sealed class ActMap
     /// RunState.CurrentActIndex, and the stream name it forms is one-based ("act_1_map").
     /// </summary>
     public static ActMap Generate(
-        ulong runSeed, int actIndex, ActDefinition act,
+        GameRules rules, ulong runSeed, int actIndex, ActDefinition act,
         bool isMultiplayer, int ascension, bool hasSecondBoss) =>
-        new(new Rng(runSeed, $"act_{actIndex + 1}_map"), act, isMultiplayer, ascension, hasSecondBoss);
+        new(rules, new Rng(runSeed, $"act_{actIndex + 1}_map"), act, isMultiplayer, ascension, hasSecondBoss);
 
-    public ActMap(Rng mapRng, ActDefinition act, bool isMultiplayer, int ascension, bool hasSecondBoss)
+    public ActMap(
+        GameRules rules, Rng mapRng, ActDefinition act, bool isMultiplayer, int ascension, bool hasSecondBoss)
     {
+        Rules = rules;
         _rng = mapRng;
 
         // In multiplayer the act is one room shorter, so the map is one row shorter. That single
@@ -97,6 +99,9 @@ public sealed class ActMap
     }
 
     // ---- Grid access ---------------------------------------------------------------------------
+
+    /// <summary>The branch this map was generated for, whose shuffle and placement rules it follows.</summary>
+    internal GameRules Rules { get; }
 
     internal MapPoint?[,] Grid => _grid;
     internal List<MapPoint> StartMapPoints => _startMapPoints;
@@ -175,7 +180,7 @@ public sealed class ActMap
         int right = Math.Min(col + 1, Width - 1);
 
         var directions = new List<int> { -1, 0, 1 };
-        MapShuffle.Stable(directions, _rng);
+        MapShuffle.Stable(Rules, directions, _rng);
 
         foreach (int direction in directions)
         {
@@ -242,8 +247,8 @@ public sealed class ActMap
     /// <summary>
     /// Deal the queued types onto unassigned points, in three passes.
     ///
-    /// More than one pass is needed because a type that fits nowhere stays queued rather than
-    /// dropped, and a point that could take nothing is left unassigned. Filling other points
+    /// More than one pass is needed because a type that fits nowhere stays queued (beta) or is
+    /// rotated to the back (main) rather than dropped, and a point that could take nothing is left unassigned. Filling other points
     /// changes both, so a later pass can place what an earlier one could not.
     /// </summary>
     private void AssignRemainingTypesToRandomPoints(Queue<MapPointType> queue)
@@ -254,7 +259,7 @@ public sealed class ActMap
                 .Where(p => p.PointType == MapPointType.Unassigned)
                 .ToList();
 
-            MapShuffle.Stable(unassigned, _rng, MapPointComparer.Instance);
+            MapShuffle.Stable(Rules, unassigned, _rng, MapPointComparer.Instance);
 
             foreach (var point in unassigned)
             {
@@ -268,11 +273,23 @@ public sealed class ActMap
     /// Take the first queued type this point can legally take and leave the rest IN ORDER.
     /// Returns Unassigned when nothing in the queue fits, leaving the point for a later pass.
     ///
-    /// Before v0.113 each reject was rotated to the back of the queue, so rest sites, which lead
-    /// it and have the narrowest window of rows, kept losing their place to shops and elites.
+    /// On main (v0.111) each reject is rotated to the back of the queue instead, so rest sites,
+    /// which lead it and have the narrowest window of rows, keep losing their place to shops and
+    /// elites. Beta (v0.113) stopped that.
     /// </summary>
     private MapPointType NextValidPointType(Queue<MapPointType> queue, MapPoint point)
     {
+        if (!Rules.NewMapRules)
+        {
+            for (int i = 0; i < queue.Count; i++)
+            {
+                var type = queue.Dequeue();
+                if (IsValidPointType(type, point)) return type;
+                queue.Enqueue(type);
+            }
+            return MapPointType.Unassigned;
+        }
+
         var types = queue.ToArray();
         for (int i = 0; i < types.Length; i++)
         {

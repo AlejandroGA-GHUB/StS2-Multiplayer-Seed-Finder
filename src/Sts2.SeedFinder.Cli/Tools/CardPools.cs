@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Text;
+using Sts2.SeedFinder.Core;
 using Sts2.SeedFinder.Core.Acts;
 using Sts2.SeedFinder.Core.Cards;
 
@@ -15,18 +16,15 @@ namespace Sts2.SeedFinder.Cli.Tools;
 /// </summary>
 public static class CardPools
 {
-    public static Generated Generate(GameModels game, string gameVersion)
+    public static Generated Generate(GameModels game, string gameVersion, GameBranch branch)
     {
-        var characters = Enum.GetNames<Character>();
-
         var poolTypes = game.SubtypesOf("MegaCrit.Sts2.Core.Models.CardPoolModel")
             .Where(t => t.Name.EndsWith("CardPool", StringComparison.Ordinal))
             .ToDictionary(t => t.Name[..^"CardPool".Length], t => t, StringComparer.Ordinal);
 
-        foreach (var name in characters)
-            if (!poolTypes.ContainsKey(name))
-                throw new StructuralChangeException(
-                    $"this build has no {name}CardPool, so the Character enum no longer matches the game");
+        // The characters this branch has. The relic generator, which runs first, is the one that
+        // refuses a character the enum lacks; card pools follow the same set.
+        var characters = Enum.GetNames<Character>().Where(poolTypes.ContainsKey).ToArray();
 
         var unlockAll = game.UnlockAll;
 
@@ -105,10 +103,11 @@ public static class CardPools
         var distinct = pools.SelectMany(p => p.Cards.Select(c => c.Name))
             .ToHashSet(StringComparer.Ordinal).Count;
 
+        var file = $"CardPoolData.{branch}.cs";
         return new Generated(
-            Path.Combine("Cards", "CardPoolData.cs"),
-            Emit(pools, gates, characters, gameVersion, counts),
-            $"Cards/CardPoolData.cs   ({distinct} distinct cards across {pools.Count} pools)",
+            Path.Combine("Cards", file),
+            Emit(pools, gates, characters, gameVersion, branch, counts),
+            $"Cards/{file,-20} ({distinct} distinct cards across {pools.Count} pools)",
             counts);
     }
 
@@ -125,68 +124,61 @@ public static class CardPools
         Dictionary<string, List<(string Epoch, List<string> Cards)>> gates,
         string[] characters,
         string gameVersion,
+        GameBranch branch,
         IReadOnlyDictionary<string, int> counts)
     {
         var sb = new StringBuilder();
         sb.Append(Generated.Header(
-            "Each character's card pool, in CardPoolModel.GenerateAllCards() order.",
+            $"The {GameRules.For(branch).Label} branch's card pools, in CardPoolModel.GenerateAllCards() order.",
             gameVersion, counts));
         sb.AppendLine();
         sb.AppendLine("using Sts2.SeedFinder.Core.Acts;");
         sb.AppendLine();
         sb.AppendLine("namespace Sts2.SeedFinder.Core.Cards;");
         sb.AppendLine();
-        sb.AppendLine("/// <summary>How a card is gated by run mode. Mirrors CardMultiplayerConstraint.</summary>");
-        sb.AppendLine("public enum CardMode { None, MultiplayerOnly, SingleplayerOnly }");
-        sb.AppendLine();
-        sb.AppendLine("/// <summary>");
-        sb.AppendLine("/// Card rarity, in the game's enum order. The order matters: when a rolled rarity has no");
-        sb.AppendLine("/// cards left, CardFactory walks to the next highest with wrapping.");
-        sb.AppendLine("/// </summary>");
-        sb.AppendLine("public enum CardRarity { None, Basic, Common, Uncommon, Rare, Ancient, Event, Token, Status, Curse, Quest }");
-        sb.AppendLine();
-        sb.AppendLine("/// <summary>One entry of a character's card pool.</summary>");
-        sb.AppendLine("/// <param name=\"TypeName\">The game's class name, e.g. <c>StrikeIronclad</c>.</param>");
-        sb.AppendLine("/// <param name=\"Rarity\">Constructor-declared rarity.</param>");
-        sb.AppendLine("/// <param name=\"Mode\">Whether the card is restricted to one run mode.</param>");
-        sb.AppendLine("public sealed record CardEntry(string TypeName, CardRarity Rarity, CardMode Mode);");
-        sb.AppendLine();
-        sb.AppendLine("public static class CardPoolData");
+        sb.AppendLine("public static partial class CardPoolData");
         sb.AppendLine("{");
+        sb.AppendLine($"    public static CardTables {branch} => {branch}Tables.Value;");
+        sb.AppendLine();
+        sb.AppendLine($"    private static class {branch}Tables");
+        sb.AppendLine("    {");
 
         foreach (var (key, cards) in pools)
         {
             var byRarity = cards.GroupBy(c => c.Rarity)
                 .OrderBy(g => g.Key, StringComparer.Ordinal)
                 .Select(g => $"{g.Key}={g.Count()}");
-            sb.AppendLine($"    // {key}: {cards.Count} cards -> {string.Join(", ", byRarity)}");
-            sb.AppendLine($"    public static readonly CardEntry[] {key} =");
-            sb.AppendLine("    [");
+            sb.AppendLine($"        // {key}: {cards.Count} cards -> {string.Join(", ", byRarity)}");
+            sb.AppendLine($"        private static readonly CardEntry[] {key} =");
+            sb.AppendLine("        [");
             foreach (var (name, rarity, mode) in cards)
-                sb.AppendLine($"        new(\"{name}\", CardRarity.{rarity}, CardMode.{mode}),");
-            sb.AppendLine("    ];");
+                sb.AppendLine($"            new(\"{name}\", CardRarity.{rarity}, CardMode.{mode}),");
+            sb.AppendLine("        ];");
             sb.AppendLine();
         }
 
-        sb.AppendLine("    /// <summary>Cards removed from a pool when the named epoch is NOT revealed.</summary>");
-        sb.AppendLine("    public static readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, string[]>> EpochGates =");
-        sb.AppendLine("        new Dictionary<string, IReadOnlyDictionary<string, string[]>>");
-        sb.AppendLine("        {");
+        sb.AppendLine("        private static readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, string[]>> EpochGates =");
+        sb.AppendLine("            new Dictionary<string, IReadOnlyDictionary<string, string[]>>");
+        sb.AppendLine("            {");
         foreach (var (key, rows) in gates)
         {
-            sb.AppendLine($"            [\"{key}\"] = new Dictionary<string, string[]>");
-            sb.AppendLine("            {");
+            sb.AppendLine($"                [\"{key}\"] = new Dictionary<string, string[]>");
+            sb.AppendLine("                {");
             foreach (var (epoch, names) in rows)
-                sb.AppendLine($"                [\"{epoch}\"] = [{string.Join(", ", names.Select(n => $"\"{n}\""))}],");
-            sb.AppendLine("            },");
+                sb.AppendLine($"                    [\"{epoch}\"] = [{string.Join(", ", names.Select(n => $"\"{n}\""))}],");
+            sb.AppendLine("                },");
         }
-        sb.AppendLine("        };");
+        sb.AppendLine("            };");
         sb.AppendLine();
-        sb.AppendLine("    public static CardEntry[] For(Character c) => c switch");
-        sb.AppendLine("    {");
-        foreach (var c in characters) sb.AppendLine($"        Character.{c} => {c},");
-        sb.AppendLine($"        _ => {characters[0]},");
-        sb.AppendLine("    };");
+        sb.AppendLine("        public static readonly CardTables Value = new(");
+        sb.AppendLine($"            version: \"{gameVersion}\",");
+        sb.AppendLine("            byCharacter: new Dictionary<Character, CardEntry[]>");
+        sb.AppendLine("            {");
+        foreach (var c in characters) sb.AppendLine($"                [Character.{c}] = {c},");
+        sb.AppendLine("            },");
+        sb.AppendLine("            colorless: Colorless,");
+        sb.AppendLine("            epochGates: EpochGates);");
+        sb.AppendLine("    }");
         sb.AppendLine("}");
         return sb.ToString();
     }

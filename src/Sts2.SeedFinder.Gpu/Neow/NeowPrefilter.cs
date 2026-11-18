@@ -19,6 +19,9 @@ public struct NeowPrefilterParams
     /// <summary>Count of curse relics that survived availability filtering, i.e. the draw's bound.</summary>
     public int CandidateCount;
 
+    /// <summary><c>GameRules.OneDrawShuffle</c>: 1 on beta, 0 on main.</summary>
+    public int OneDrawShuffle;
+
     /// <summary>Lobby size. Slots are 0-based and each rolls its own offer.</summary>
     public int PlayerCount;
 
@@ -173,7 +176,7 @@ public static class NeowPrefilter
         if (pos < 0) return false;
 
         // ListExtensions.UnstableShuffle, followed for one element. See the class remarks.
-        pos = rng.FollowShuffle(baseLength + appended, pos);
+        pos = rng.FollowShuffle(baseLength + appended, pos, p.OneDrawShuffle);
 
         // Positive1 and Positive2 are the first two the shuffle leaves.
         return pos < 2;

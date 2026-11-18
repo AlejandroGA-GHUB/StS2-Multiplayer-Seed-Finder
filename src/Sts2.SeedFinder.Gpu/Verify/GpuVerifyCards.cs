@@ -24,6 +24,7 @@ public static class GpuVerifyCards
     /// </summary>
     public static GpuCheck Run(
         GpuEngine engine,
+        GameRules rules,
         IReadOnlyList<Character> characters,
         int ascension,
         UnlockState? unlocks,
@@ -37,7 +38,7 @@ public static class GpuVerifyCards
         // A lone character is a solo run, which is the whole of what decides the pool.
         bool isMultiplayer = characters.Count > 1;
         var bySlot = BySlot(characters, unlocks, unlocksBySlot);
-        using var pools = new GpuCardPools(engine.Accelerator, characters, bySlot, isMultiplayer);
+        using var pools = new GpuCardPools(engine.Accelerator, rules, characters, bySlot, isMultiplayer);
 
         // A card each player can actually be offered: the first Common in that slot's pool.
         // Commons are the likeliest rarity, so the criterion is dense enough that a range this
@@ -45,7 +46,7 @@ public static class GpuVerifyCards
         var wanted = new string[characters.Count];
         for (int slot = 0; slot < characters.Count; slot++)
         {
-            var pool = CardRewardGenerator.PoolFor(characters[slot], bySlot[slot], isMultiplayer);
+            var pool = CardRewardGenerator.PoolFor(rules, characters[slot], bySlot[slot], isMultiplayer);
             wanted[slot] = pool.First(e => e.Rarity == CardRarity.Common).TypeName;
         }
 
@@ -65,6 +66,8 @@ public static class GpuVerifyCards
         {
             RewardsNameHash = GameHash.Deterministic(GameHash.SnakeCase("Rewards")),
             NonCombatNameHash = GameHash.Deterministic(GameHash.SnakeCase("NonCombatGeneration")),
+            OneDrawShuffle = rules.OneDrawShuffle ? 1 : 0,
+            BonesOnNonCombat = rules.BonesOnNonCombatGeneration ? 1 : 0,
             RareOdds = ascension >= CardRewardGenerator.Scarcity ? 0.0149f : 0.03f,
             RarityGrowth = ascension >= CardRewardGenerator.Scarcity ? 0.005f : 0.01f,
             PlayerCount = characters.Count,
@@ -82,8 +85,9 @@ public static class GpuVerifyCards
         // layout, Core from NeowRelicPayload.BonesRewardDraws.
         var ctx = new NeowContext
         {
+            Rules = rules,
             PlayerCount = characters.Count,
-            AllCharactersUnlockedBySlot = bySlot.Select(u => (u ?? new UnlockState()).AllCharactersUnlocked).ToArray(),
+            AllCharactersUnlockedBySlot = bySlot.Select(u => (u ?? new UnlockState()).AllCharactersUnlocked(rules)).ToArray(),
         };
         var takers = bonesTakers ?? Array.Empty<int>();
         var bones = CardFilter.BonesLayout(characters, ctx, takers);
@@ -134,7 +138,7 @@ public static class GpuVerifyCards
                 if (takers.Contains(slot))
                     prior += NeowRelicPayload.BonesRewardDraws(runSeed, slot, ctx, characters[slot])!.Value;
                 var rewards = CardRewardGenerator.Hallway(
-                    runSeed, slot, characters[slot], fight, ascension, bySlot[slot], prior,
+                    rules, runSeed, slot, characters[slot], fight, ascension, bySlot[slot], prior,
                     isMultiplayer);
                 want = rewards.Fight(fight)?.Cards.Any(c => c.TypeName == wanted[slot]) == true;
             }
@@ -166,6 +170,7 @@ public static class GpuVerifyCards
     /// </summary>
     public static GpuCheck RunPayload(
         GpuEngine engine,
+        GameRules rules,
         IReadOnlyList<Character> characters,
         UnlockState? unlocks,
         ulong start,
@@ -179,7 +184,7 @@ public static class GpuVerifyCards
         // A lone character is a solo run, which is the whole of what decides the pool.
         bool isMultiplayer = characters.Count > 1;
         var bySlot = BySlot(characters, unlocks, unlocksBySlot);
-        using var pools = new GpuCardPools(engine.Accelerator, characters, bySlot, isMultiplayer);
+        using var pools = new GpuCardPools(engine.Accelerator, rules, characters, bySlot, isMultiplayer);
 
         // The first rare in pool order. Dense enough over a range this size to produce matches
         // for the two sides to disagree about: one pick in ~27 for a full pool.
@@ -209,7 +214,7 @@ public static class GpuVerifyCards
             // to match at once, so a Rare there leaves Lead Paperweight's 65-card pool with no
             // matches at all and nothing to disagree about. They aim at an Uncommon instead.
             var offerable = NeowCardPayload
-                .Offerable(characters[slot], relicSlug, bySlot[slot], isMultiplayer).ToList();
+                .Offerable(rules, characters[slot], relicSlug, bySlot[slot], isMultiplayer).ToList();
             wanted[slot] = (NeowCardPayload.RollsRarity(NeowCardPayload.ShapeOf(relicSlug))
                     ? offerable.FirstOrDefault(e => e.Rarity == CardRarity.Uncommon) ?? offerable[0]
                     : offerable[0])
@@ -228,6 +233,8 @@ public static class GpuVerifyCards
         {
             RewardsNameHash = GameHash.Deterministic(GameHash.SnakeCase("Rewards")),
             NonCombatNameHash = GameHash.Deterministic(GameHash.SnakeCase("NonCombatGeneration")),
+            OneDrawShuffle = rules.OneDrawShuffle ? 1 : 0,
+            BonesOnNonCombat = rules.BonesOnNonCombatGeneration ? 1 : 0,
             RareOdds = 0.03f,
             RarityGrowth = 0.01f,
             PlayerCount = characters.Count,
@@ -276,7 +283,7 @@ public static class GpuVerifyCards
             bool want = true;
             for (int slot = 0; slot < characters.Count && want; slot++)
                 want = NeowCardPayload
-                    .Generate(runSeed, slot, characters[slot], relicSlug, bySlot[slot], isMultiplayer)
+                    .Generate(rules, runSeed, slot, characters[slot], relicSlug, bySlot[slot], isMultiplayer)
                     .Any(c => c.TypeName == wanted[slot]);
 
             if (want) matches++;

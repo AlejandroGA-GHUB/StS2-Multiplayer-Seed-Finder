@@ -105,6 +105,7 @@ public static class NeowPrefilterFactory
         {
             NeowHash = NeowIdHash,
             CandidateCount = curseCandidates.Count,
+            OneDrawShuffle = ctx.Rules.OneDrawShuffle ? 1 : 0,
             PlayerCount = ctx.PlayerCount,
             CriterionCount = ordered.Count / NeowPrefilterView.Stride,
             BasePositiveCount = basePositives.Count,

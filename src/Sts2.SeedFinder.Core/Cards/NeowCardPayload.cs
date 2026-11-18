@@ -150,12 +150,12 @@ public static class NeowCardPayload
     /// same colourless pool, gated only by their own colourless epochs.
     /// </summary>
     public static CardEntry[] PoolOf(
-        string relicSlug, Character character, UnlockState? unlocks = null, bool isMultiplayer = true) =>
+        GameRules rules, string relicSlug, Character character, UnlockState? unlocks = null, bool isMultiplayer = true) =>
         ShapeOf(relicSlug) switch
         {
-            PayloadShape.MassiveScroll => MassiveScrollPool(character, unlocks, isMultiplayer),
-            PayloadShape.LeadPaperweight => CardRewardGenerator.ColorlessPool(unlocks, isMultiplayer),
-            _ => CardRewardGenerator.PoolFor(character, unlocks, isMultiplayer),
+            PayloadShape.MassiveScroll => MassiveScrollPool(rules, character, unlocks, isMultiplayer),
+            PayloadShape.LeadPaperweight => CardRewardGenerator.ColorlessPool(rules, unlocks, isMultiplayer),
+            _ => CardRewardGenerator.PoolFor(rules, character, unlocks, isMultiplayer),
         };
 
     /// <summary>
@@ -167,13 +167,13 @@ public static class NeowCardPayload
     /// compares them directly.
     /// </summary>
     private static int Walk(
-        Rng rng, Character character, string relicSlug, UnlockState? unlocks,
+        GameRules rules, Rng rng, Character character, string relicSlug, UnlockState? unlocks,
         bool isMultiplayer, int ascension, Span<int> picked)
     {
         var shape = ShapeOf(relicSlug);
         if (shape == PayloadShape.None) return 0;
 
-        var pool = PoolOf(relicSlug, character, unlocks, isMultiplayer);
+        var pool = PoolOf(rules, relicSlug, character, unlocks, isMultiplayer);
         var index = PoolIndex.For(pool);
         int count = 0;
 
@@ -274,6 +274,7 @@ public static class NeowCardPayload
     /// bundle two.
     /// </summary>
     public static IReadOnlyList<RewardCard> Generate(
+        GameRules rules,
         ulong runSeed,
         int playerSlotIndex,
         Character character,
@@ -284,10 +285,10 @@ public static class NeowCardPayload
     {
         Span<int> picked = stackalloc int[Bundles * BundleSize];
         var rng = CardRewardGenerator.RewardsRng(runSeed, playerSlotIndex);
-        int count = Walk(rng, character, relicSlug, unlocks, isMultiplayer, ascension, picked);
+        int count = Walk(rules, rng, character, relicSlug, unlocks, isMultiplayer, ascension, picked);
         if (count == 0) return Array.Empty<RewardCard>();
 
-        var pool = PoolOf(relicSlug, character, unlocks, isMultiplayer);
+        var pool = PoolOf(rules, relicSlug, character, unlocks, isMultiplayer);
         var cards = new RewardCard[count];
         for (int i = 0; i < count; i++)
             cards[i] = new RewardCard(pool[picked[i]].TypeName, pool[picked[i]].Rarity, Upgraded: false);
@@ -313,6 +314,7 @@ public static class NeowCardPayload
     /// </list>
     /// </summary>
     internal static bool Offers(
+        GameRules rules,
         ulong runSeed,
         int playerSlotIndex,
         Character character,
@@ -327,10 +329,10 @@ public static class NeowCardPayload
 
         Span<int> picked = stackalloc int[Bundles * BundleSize];
         var rng = CardRewardGenerator.RewardsRng(runSeed, playerSlotIndex);
-        int count = Walk(rng, character, relicSlug, unlocks, isMultiplayer, ascension, picked);
+        int count = Walk(rules, rng, character, relicSlug, unlocks, isMultiplayer, ascension, picked);
         if (count == 0) return false;
 
-        var pool = PoolOf(relicSlug, character, unlocks, isMultiplayer);
+        var pool = PoolOf(rules, relicSlug, character, unlocks, isMultiplayer);
         var index = PoolIndex.For(pool);
         int all = (1 << wantedTypeIds.Length) - 1;
 
@@ -365,10 +367,10 @@ public static class NeowCardPayload
     /// Ids are interned per pool, which is why this takes the relic as well as the character.
     /// </summary>
     internal static int TypeIdOf(
-        Character character, string relicSlug, UnlockState? unlocks, string typeName,
+        GameRules rules, Character character, string relicSlug, UnlockState? unlocks, string typeName,
         bool isMultiplayer = true)
     {
-        var pool = PoolOf(relicSlug, character, unlocks, isMultiplayer);
+        var pool = PoolOf(rules, relicSlug, character, unlocks, isMultiplayer);
         for (int i = 0; i < pool.Length; i++)
             if (string.Equals(pool[i].TypeName, typeName, StringComparison.Ordinal))
                 return PoolIndex.For(pool).TypeIds[i];
@@ -380,21 +382,21 @@ public static class NeowCardPayload
     /// offers and what the validator refuses against.
     /// </summary>
     public static IEnumerable<CardEntry> Offerable(
-        Character character, string relicSlug,
+        GameRules rules, Character character, string relicSlug,
         UnlockState? unlocks = null, bool isMultiplayer = true) =>
         ShapeOf(relicSlug) switch
         {
-            PayloadShape.Rares => CardRewardGenerator.PoolFor(character, unlocks, isMultiplayer)
+            PayloadShape.Rares => CardRewardGenerator.PoolFor(rules, character, unlocks, isMultiplayer)
                 .Where(c => c.Rarity == CardRarity.Rare),
 
-            PayloadShape.MassiveScroll => MassiveScrollPool(character, unlocks, isMultiplayer),
+            PayloadShape.MassiveScroll => MassiveScrollPool(rules, character, unlocks, isMultiplayer),
 
-            PayloadShape.ScrollBoxes => CardRewardGenerator.PoolFor(character, unlocks, isMultiplayer)
+            PayloadShape.ScrollBoxes => CardRewardGenerator.PoolFor(rules, character, unlocks, isMultiplayer)
                 .Where(c => c.Rarity is CardRarity.Common or CardRarity.Uncommon),
 
             // The rarity roll can only land on the three reward rarities, so anything else the
             // pool might one day carry is unreachable. Today it is Uncommons and Rares only.
-            PayloadShape.LeadPaperweight => CardRewardGenerator.ColorlessPool(unlocks, isMultiplayer)
+            PayloadShape.LeadPaperweight => CardRewardGenerator.ColorlessPool(rules, unlocks, isMultiplayer)
                 .Where(c => c.Rarity is CardRarity.Common or CardRarity.Uncommon or CardRarity.Rare),
 
             _ => Array.Empty<CardEntry>(),
@@ -410,16 +412,17 @@ public static class NeowCardPayload
     /// would return different cards.
     /// </summary>
     public static CardEntry[] MassiveScrollPool(
-        Character character, UnlockState? unlocks = null, bool isMultiplayer = true)
+        GameRules rules, Character character, UnlockState? unlocks = null, bool isMultiplayer = true)
     {
+        int characters = Enum.GetValues<Character>().Length;
         var cache = _massive ??= new (UnlockState? Unlocks, CardEntry[] Pool)?[
-            Enum.GetValues<Character>().Length * 2];
-        int slot = ((int)character * 2) + (isMultiplayer ? 1 : 0);
+            Enum.GetValues<GameBranch>().Length * characters * 2];
+        int slot = (((int)rules.Branch * characters + (int)character) * 2) + (isMultiplayer ? 1 : 0);
 
         if (cache[slot] is { } hit && ReferenceEquals(hit.Unlocks, unlocks)) return hit.Pool;
 
-        var built = CardRewardGenerator.PoolFor(character, unlocks, isMultiplayer)
-            .Concat(CardRewardGenerator.ColorlessPool(unlocks, isMultiplayer))
+        var built = CardRewardGenerator.PoolFor(rules, character, unlocks, isMultiplayer)
+            .Concat(CardRewardGenerator.ColorlessPool(rules, unlocks, isMultiplayer))
             .Where(c => c.Mode == CardMode.MultiplayerOnly)
             .ToArray();
 

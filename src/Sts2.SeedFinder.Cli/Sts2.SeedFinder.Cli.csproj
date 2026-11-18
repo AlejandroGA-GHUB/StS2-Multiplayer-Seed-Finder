@@ -21,8 +21,10 @@
     bumping it after a repair edits one obvious file.
   -->
   <ItemGroup>
-    <None Include="../../baselines/verified-build.json" Link="verified-build.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../../baselines/method-snapshots.json" Link="method-snapshots.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../baselines/verified-build.main.json" Link="verified-build.main.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../baselines/verified-build.beta.json" Link="verified-build.beta.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../baselines/method-snapshots.main.json" Link="method-snapshots.main.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../baselines/method-snapshots.beta.json" Link="method-snapshots.beta.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="ICSharpCode.Decompiler" Version="10.1.1.8388" />

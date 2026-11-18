@@ -159,13 +159,13 @@ public sealed class NeowPlan
         // else has touched yet.
         if (item.WantedBySlot is not null
             && !NeowCardPayload.Offers(
-                runSeed, slot, _characters[slot], item.Relic.Slug, _unlocksBySlot[slot],
+                _context.Rules, runSeed, slot, _characters[slot], item.Relic.Slug, _unlocksBySlot[slot],
                 item.WantedBySlot[slot], _context.IsMultiplayer, _ascension))
             return false;
 
         if (item.WantedCapsule is not null
             && !NeowRelicPayload.CapsuleGives(
-                runSeed, slot, _characters, _runUnlocks, _playerUnlocks, item.Relic.Slug, item.WantedCapsule))
+                _context.Rules, runSeed, slot, _characters, _runUnlocks, _playerUnlocks, item.Relic.Slug, item.WantedCapsule))
             return false;
 
         if (item.WantedBones is null && item.WantedCurse is null) return true;
@@ -177,9 +177,24 @@ public sealed class NeowPlan
 
         if (item.WantedCurse is null) return true;
 
-        // Per player and a few draws past the shuffle; only a dealt capsule costs a bag replay.
+        // Beta: per player and a few draws past the shuffle; only a dealt capsule costs a bag
+        // replay. Main: one draw off the run's Niche stream, cheap to test first; whether that
+        // draw is still the first one when this player resolves Neow is the expensive half,
+        // because it needs everyone else's offer, which the cache here already holds in part.
+        NeowOffer[]? all = null;
+        if (!_context.Rules.BonesOnNonCombatGeneration)
+        {
+            var niche = new Rng(runSeed, GameHash.SnakeCase("Niche"));
+            if (NeowRelicPayload.BonesCursePool[niche.NextInt(0, NeowRelicPayload.BonesCursePool.Length)]
+                != item.WantedCurse) return false;
+
+            offers ??= new NeowOffer?[_playerCount];
+            all = new NeowOffer[_playerCount];
+            for (int s = 0; s < _playerCount; s++)
+                all[s] = offers[s] ??= NeowGenerator.PredictOffer(runSeed, s, _context);
+        }
         return NeowRelicPayload.BonesCurse(
-            runSeed, slot, _context, bones, _characters, _runUnlocks, _playerUnlocks) == item.WantedCurse;
+            runSeed, slot, _context, bones, _characters, _runUnlocks, _playerUnlocks, all) == item.WantedCurse;
     }
 
     private bool OfferMatches(ulong runSeed, int slot, in Item item, ref NeowOffer?[]? offers)
@@ -221,7 +236,7 @@ public sealed class NeowPlan
             // pools, so they have to be resolved against this relic's own.
             rows[slot] = want.Cards
                 .Select(c => NeowCardPayload.TypeIdOf(
-                    character, want.Relic.Slug, criteria.UnlocksFor(slot), c, criteria.IsMultiplayer))
+                    criteria.Rules, character, want.Relic.Slug, criteria.UnlocksFor(slot), c, criteria.IsMultiplayer))
                 .ToArray();
         }
         return rows;

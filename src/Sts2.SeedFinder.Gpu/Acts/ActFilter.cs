@@ -110,12 +110,12 @@ public static class ActFilterFactory
         out byte[] accept,
         out int[] forced)
     {
-        var byIndex = ActData.ByIndex;
+        var byIndex = criteria.Rules.Acts.ByIndex;
         candidateCount = new int[byIndex.Length];
         offset = new int[byIndex.Length];
         forced = new int[byIndex.Length];
         for (int i = 0; i < byIndex.Length; i++)
-            forced[i] = RunGenerator.ForcedCandidate(i, criteria.Unlocks, criteria.IsMultiplayer);
+            forced[i] = RunGenerator.ForcedCandidate(criteria.Rules, i, criteria.Unlocks, criteria.IsMultiplayer);
 
         int total = 0;
         for (int i = 0; i < byIndex.Length; i++)
@@ -146,7 +146,7 @@ public static class ActFilterFactory
 
                 foreach (var want in criteria.Events)
                     if (want.Act == act && !candidate.Events.Contains(want.Event)
-                        && !ActData.SharedEvents.Contains(want.Event))
+                        && !criteria.Rules.Acts.SharedEvents.Contains(want.Event))
                         ok = false;
 
                 accept[offset[i] + j] = ok ? (byte)1 : (byte)0;

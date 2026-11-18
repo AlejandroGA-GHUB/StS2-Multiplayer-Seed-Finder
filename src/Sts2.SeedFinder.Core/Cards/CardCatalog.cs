@@ -14,9 +14,8 @@ namespace Sts2.SeedFinder.Core.Cards;
 /// </summary>
 public static class CardCatalog
 {
-    public static readonly Character[] Characters =
-        [Character.Ironclad, Character.Silent, Character.Defect, Character.Regent, Character.Necrobinder,
-         Character.Fool];
+    /// <summary>Every character of every branch. What one branch can field is <see cref="GameRules.Characters"/>.</summary>
+    public static readonly Character[] Characters = Enum.GetValues<Character>();
 
     /// <summary>Rarities a combat card reward can actually offer.</summary>
     public static readonly CardRarity[] RewardRarities =
@@ -32,8 +31,8 @@ public static class CardCatalog
 
     /// <summary>Every card the first fight could offer this character, in pool order.</summary>
     public static IEnumerable<CardEntry> FirstFightOfferable(
-        Character character, UnlockState? unlocks = null, bool isMultiplayer = true) =>
-        CardRewardGenerator.PoolFor(character, unlocks, isMultiplayer)
+        GameRules rules, Character character, UnlockState? unlocks = null, bool isMultiplayer = true) =>
+        CardRewardGenerator.PoolFor(rules, character, unlocks, isMultiplayer)
             .Where(c => FirstFightRarities.Contains(c.Rarity));
 
     /// <summary>"StrikeIronclad" -> "strike_ironclad". The game's own id form.</summary>
@@ -64,18 +63,18 @@ public static class CardCatalog
     /// refuse a criterion the search can satisfy.
     /// </param>
     public static IEnumerable<CardEntry> Offerable(
-        Character character, UnlockState? unlocks = null, bool isMultiplayer = true,
+        GameRules rules, Character character, UnlockState? unlocks = null, bool isMultiplayer = true,
         IReadOnlyList<Character>? addedCharacters = null) =>
-        CardRewardGenerator.PoolFor(character, unlocks, isMultiplayer, addedCharacters)
+        CardRewardGenerator.PoolFor(rules, character, unlocks, isMultiplayer, addedCharacters)
             .Where(c => RewardRarities.Contains(c.Rarity));
 
     /// <summary>Resolve a user-typed name or slug against one character's offerable cards.</summary>
     public static string? Find(
-        Character character, string nameOrSlug, UnlockState? unlocks = null, bool isMultiplayer = true,
+        GameRules rules, Character character, string nameOrSlug, UnlockState? unlocks = null, bool isMultiplayer = true,
         IReadOnlyList<Character>? addedCharacters = null)
     {
         var wanted = Normalize(nameOrSlug);
-        return Offerable(character, unlocks, isMultiplayer, addedCharacters)
+        return Offerable(rules, character, unlocks, isMultiplayer, addedCharacters)
             .Select(c => c.TypeName)
             .FirstOrDefault(t => Normalize(Slug(t)) == wanted || Normalize(t) == wanted);
     }
@@ -85,8 +84,8 @@ public static class CardCatalog
     /// colourless pool is the same whoever is playing.
     /// </summary>
     public static IEnumerable<CardEntry> Colorless(
-        UnlockState? unlocks = null, bool isMultiplayer = true) =>
-        CardRewardGenerator.ColorlessPool(unlocks, isMultiplayer)
+        GameRules rules, UnlockState? unlocks = null, bool isMultiplayer = true) =>
+        CardRewardGenerator.ColorlessPool(rules, unlocks, isMultiplayer)
             .Where(c => RewardRarities.Contains(c.Rarity));
 
     /// <summary>
@@ -109,10 +108,10 @@ public static class CardCatalog
 
     /// <summary>Resolve a user-typed name or slug against the colourless pool.</summary>
     public static string? FindColorless(
-        string nameOrSlug, UnlockState? unlocks = null, bool isMultiplayer = true)
+        GameRules rules, string nameOrSlug, UnlockState? unlocks = null, bool isMultiplayer = true)
     {
         var wanted = Normalize(nameOrSlug);
-        return Colorless(unlocks, isMultiplayer)
+        return Colorless(rules, unlocks, isMultiplayer)
             .Select(c => c.TypeName)
             .FirstOrDefault(t => Normalize(Slug(t)) == wanted || Normalize(t) == wanted);
     }

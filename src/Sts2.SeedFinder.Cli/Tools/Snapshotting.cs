@@ -28,6 +28,12 @@ public static class Snapshotting
         }
 
         var release = GameInstall.ReadRelease(install);
+        if (release.Branch is not { } branch)
+        {
+            Console.Error.WriteLine("Could not tell whether your game is on Steam's main or beta branch,");
+            Console.Error.WriteLine("so there is no knowing which branch's baseline this would be.");
+            return 1;
+        }
         var repo = FindRepoRoot();
         if (repo is null)
         {
@@ -38,7 +44,7 @@ public static class Snapshotting
         if (checkOnly)
         {
             var comparison = MethodSnapshots.Compare(dll, release.Version ?? "unknown",
-                MethodSnapshots.Load());
+                MethodSnapshots.Load(branch), branch);
             bool current = comparison.Incomparable is null
                            && comparison.Changed.Count == 0 && comparison.Missing.Count == 0;
             // 0 means the baseline matches this game; 2 means it does not and re-recording
@@ -47,13 +53,13 @@ public static class Snapshotting
         }
 
         Console.WriteLine($"Reading {dll}");
-        var file = MethodSnapshots.Take(dll, release.Version ?? "unknown");
-        var path = Path.Combine(VerifiedBuild.FolderIn(repo), MethodSnapshots.FileName);
+        var file = MethodSnapshots.Take(dll, release.Version ?? "unknown", branch);
+        var path = Path.Combine(VerifiedBuild.FolderIn(repo), MethodSnapshots.FileNameFor(branch));
         MethodSnapshots.Save(file, path);
 
         int missing = file.Methods.Values.Count(m => m.Hash == "MISSING");
         Console.WriteLine($"Recorded {file.Methods.Count} methods from {file.GameVersion} -> "
-                          + Path.Combine(VerifiedBuild.Folder, MethodSnapshots.FileName));
+                          + Path.Combine(VerifiedBuild.Folder, MethodSnapshots.FileNameFor(branch)));
         if (missing > 0)
         {
             Console.WriteLine($"WARNING: {missing} mirrored method(s) were not found in this build:");

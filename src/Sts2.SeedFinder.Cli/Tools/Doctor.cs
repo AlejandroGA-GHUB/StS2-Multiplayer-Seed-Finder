@@ -28,13 +28,18 @@ public static class Doctor
         var install = GameInstall.Find();
         var dll = GameInstall.AssemblyPath(install);
         var release = GameInstall.ReadRelease(install);
-        var verified = VerifiedBuild.Load();
-        var drift = DriftReport.For(release, verified);
+        var drift = DriftReport.For(release);
 
         Console.WriteLine();
-        Console.WriteLine($"  Your game       {release.Version ?? "(not found)"}");
-        Console.WriteLine($"  Verified against {verified.Version}"
-                          + (verified.VerifiedOn is null ? "" : $"  ({verified.VerifiedOn})"));
+        Console.WriteLine($"  Your game       {release.Version ?? "(not found)"}"
+                          + (release.Branch is { } br ? $"  ({GameRules.For(br).Label} branch)" : ""));
+        if (release.Branch is { } branch)
+        {
+            var verified = VerifiedBuild.Load(branch);
+            Console.WriteLine($"  Verified against {verified.Version}"
+                              + (verified.VerifiedOn is null ? "" : $"  ({verified.VerifiedOn})"));
+        }
+        else Console.WriteLine("  Verified against (unknown: could not tell main from beta)");
         if (release.HasMods)
             Console.WriteLine("  Mods            present  <- changes pool sizes, so predictions will not match");
         Console.WriteLine();
@@ -64,9 +69,9 @@ public static class Doctor
             // Only meaningful if the primitives agree: a broken hash makes every table look
             // wrong for a reason that has nothing to do with the tables.
             layers.Add(layers[^1].Status == Status.Ok
-                ? CheckDataTables(game, release.Version ?? "unknown")
+                ? CheckDataTables(game, release.Version ?? "unknown", release.Branch)
                 : new Layer("data tables (pools, acts)", Status.Skipped, "not reached"));
-            layers.Add(CheckDrawOrder(dll, release.Version ?? "unknown"));
+            layers.Add(CheckDrawOrder(dll, release.Version ?? "unknown", release.Branch));
         }
 
         foreach (var layer in layers)
@@ -131,21 +136,24 @@ public static class Doctor
     /// Regenerates the tables in memory and compares them with what is committed. Exact, because
     /// it is the same code that would write them.
     /// </summary>
-    private static Layer CheckDataTables(GameModels game, string gameVersion)
+    private static Layer CheckDataTables(GameModels game, string gameVersion, GameBranch? branch)
     {
         var source = FindCoreSourceDir();
         if (source is null)
             return new Layer("data tables (pools, acts)", Status.Skipped,
                 "not a source checkout, so the tables cannot be compared");
+        if (branch is not { } b)
+            return new Layer("data tables (pools, acts)", Status.Skipped,
+                "could not tell whether the install is on main or beta, so there is no table set to compare");
 
         try
         {
             var stale = new List<string>();
             foreach (var output in new[]
                      {
-                         RelicPools.Generate(game, gameVersion),
-                         CardPools.Generate(game, gameVersion),
-                         ActTables.Generate(game, gameVersion),
+                         RelicPools.Generate(game, gameVersion, b),
+                         CardPools.Generate(game, gameVersion, b),
+                         ActTables.Generate(game, gameVersion, b),
                      })
             {
                 var path = Path.Combine(source, output.RelativePath);
@@ -169,9 +177,9 @@ public static class Doctor
         }
     }
 
-    private static Layer CheckDrawOrder(string dll, string gameVersion)
+    private static Layer CheckDrawOrder(string dll, string gameVersion, GameBranch? branch)
     {
-        var comparison = MethodSnapshots.Compare(dll, gameVersion, MethodSnapshots.Load());
+        var comparison = MethodSnapshots.Compare(dll, gameVersion, MethodSnapshots.Load(branch), branch);
 
         if (comparison.Incomparable is not null)
             return new Layer("draw order (hand-written)", Status.Skipped, comparison.Incomparable);
@@ -179,7 +187,7 @@ public static class Doctor
         int n = comparison.Changed.Count + comparison.Missing.Count;
         if (n == 0)
             return new Layer("draw order (hand-written)", Status.Ok,
-                $"{MirrorMap.All.Length} mirrored methods unchanged");
+                $"{MirrorMap.On(branch).Length} mirrored methods unchanged");
 
         var names = comparison.Missing.Select(m => MirrorMap.Short(m.GameType) + "." + m.Method + " (gone)")
             .Concat(comparison.Changed.Select(m => MirrorMap.Short(m.GameType) + "." + m.Method));

@@ -108,6 +108,22 @@ public sealed class Rng
     }
 
     /// <summary>
+    /// ListExtensions.UnstableShuffle up to v0.111 (the main branch): a descending Fisher-Yates
+    /// drawn off this stream itself, n - 1 draws for a list of n. Callers go through
+    /// <see cref="GameRules.Shuffle{T}(Rng, Span{T})"/>, which picks this or the v0.113 form.
+    /// </summary>
+    public void InPlaceShuffle<T>(Span<T> items)
+    {
+        int n = items.Length;
+        while (n > 1)
+        {
+            n--;
+            int k = NextInt(n + 1);
+            (items[k], items[n]) = (items[n], items[k]);
+        }
+    }
+
+    /// <summary>
     /// ListExtensions.UnstableShuffle as of v0.113: ONE draw off this stream seeds a fresh
     /// <see cref="Rng"/>, and a descending Fisher-Yates runs on that instead. So a shuffle of any
     /// length, including 0 or 1, costs its parent exactly one draw. Before v0.113 the swaps were

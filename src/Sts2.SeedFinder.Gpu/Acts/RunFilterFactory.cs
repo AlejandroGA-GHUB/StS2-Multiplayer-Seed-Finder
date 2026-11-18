@@ -57,7 +57,8 @@ public sealed class RunFilterTables
         // position. Validate already requires this for run criteria; declining is the safe read.
         if (criteria.Characters.Count != criteria.PlayerCount) return false;
 
-        var byIndex = ActData.ByIndex;
+        var rules = criteria.Rules;
+        var byIndex = rules.Acts.ByIndex;
         int actCount = byIndex.Length;
         if (actCount > RunFilter.MaxPackedActs) return false;
 
@@ -154,7 +155,7 @@ public sealed class RunFilterTables
         for (int c = 0; c < criteria.Ancients.Count; c++)
             ancientCriteria[c] = (int)criteria.Ancients[c].Ancient;
 
-        int sharedCount = unlocks.IsEpochRevealed(ActData.SharedAncientEpoch) ? ActData.SharedAncients.Length : 0;
+        int sharedCount = unlocks.IsEpochRevealed(rules.Acts.SharedAncientEpoch) ? rules.Acts.SharedAncients.Length : 0;
         if (sharedCount > RunFilter.MaxPackedTake) return false;
 
         var shopProbes = BuildShopProbes(criteria, unlocks);
@@ -173,16 +174,16 @@ public sealed class RunFilterTables
             AncientCriteria = ancientCriteria,
             ShopProbes = shopProbes,
             Forced = Enumerable.Range(0, actCount)
-                .Select(i => RunGenerator.ForcedCandidate(i, unlocks, criteria.IsMultiplayer))
+                .Select(i => RunGenerator.ForcedCandidate(rules, i, unlocks, criteria.IsMultiplayer))
                 .ToArray(),
             Params = new RunFilterParams
             {
                 UpFrontNameHash = GameHash.Deterministic(GameHash.SnakeCase("UpFront")),
                 ActNameHash = GameHash.Deterministic("act_selection"),
                 BagBurnDraws = RunGenerator.RelicBagDraws(
-                    criteria.Characters, unlocks, criteria.PlayerUnlocks),
+                    rules, criteria.Characters, unlocks, criteria.PlayerUnlocks),
                 SharedAncientCount = sharedCount,
-                SharedAncientId = sharedCount > 0 ? AncientIdOf(ActData.SharedAncients[0]) : UnknownId,
+                SharedAncientId = sharedCount > 0 ? AncientIdOf(rules.Acts.SharedAncients[0]) : UnknownId,
 
                 // Which shared Ancient an act received is only knowable while there is at most
                 // one of them to receive. Beyond that the shuffle would have to be materialised;
@@ -191,6 +192,7 @@ public sealed class RunFilterTables
                 SharedAncientKnown = sharedCount <= 1 ? 1 : 0,
 
                 ActCount = actCount,
+                OneDrawShuffle = rules.OneDrawShuffle ? 1 : 0,
                 ActDefCount = actDefs.Count,
                 Ascension = criteria.Ascension,
                 BossCriterionCount = criteria.Bosses.Count,
@@ -236,7 +238,7 @@ public sealed class RunFilterTables
     {
         if (criteria.ShopRelicsWanted.Count == 0) return Array.Empty<int>();
 
-        var deques = RunGenerator.ShopDeques(criteria.Characters, unlocks, criteria.PlayerUnlocks);
+        var deques = RunGenerator.ShopDeques(criteria.Rules, criteria.Characters, unlocks, criteria.PlayerUnlocks);
         var probes = new List<int>();
 
         for (int c = 0; c < criteria.ShopRelicsWanted.Count; c++)

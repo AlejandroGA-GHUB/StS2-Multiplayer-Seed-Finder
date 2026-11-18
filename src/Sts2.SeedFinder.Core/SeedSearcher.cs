@@ -354,6 +354,12 @@ public sealed record SearchCriteria
     public required NeowContext Context { get; init; }
 
     /// <summary>
+    /// The game branch this search predicts, carried on <see cref="Context"/> so that it is
+    /// required exactly once: everything a search generates reads its tables and draw rules here.
+    /// </summary>
+    public GameRules Rules => Context.Rules;
+
+    /// <summary>
     /// Which Act 1 map to require — "Overgrowth" or "Underdocks". Null accepts either.
     ///
     /// Act 1 is the only act with a choice; acts 2 and 3 have a single candidate each. The
@@ -791,7 +797,7 @@ public static class SeedSearcher
             int deepest = DeepestFight(criteria);
             var offered = new HallwayRewards?[playerCount];
             HallwayRewards For(int slot) => offered[slot] ??= CardRewardGenerator.Hallway(
-                runSeed, slot, criteria.Characters[slot], deepest, criteria.Ascension,
+                criteria.Rules, runSeed, slot, criteria.Characters[slot], deepest, criteria.Ascension,
                 criteria.UnlocksFor(slot), priorDraws[slot], criteria.IsMultiplayer,
                 criteria.AddedCardPoolsFor(slot));
 
@@ -863,7 +869,7 @@ public static class SeedSearcher
 
             bool Starts(int slot, SpecializedCriterion want) =>
                 SpecializedPayload.Predict(
-                    runSeed, slot, criteria.Characters[slot], criteria.UnlocksFor(slot),
+                    criteria.Rules, runSeed, slot, criteria.Characters[slot], criteria.UnlocksFor(slot),
                     criteria.IsMultiplayer, specializedPrior)?.TypeName == want.Card;
 
             foreach (var want in criteria.Specialized)
@@ -887,7 +893,7 @@ public static class SeedSearcher
             var cards = new string?[playerCount];
             for (int slot = 0; slot < playerCount; slot++)
                 cards[slot] = SpecializedPayload.Predict(
-                    runSeed, slot, criteria.Characters[slot], criteria.UnlocksFor(slot),
+                    criteria.Rules, runSeed, slot, criteria.Characters[slot], criteria.UnlocksFor(slot),
                     criteria.IsMultiplayer, prior)?.TypeName;
             return cards;
         }
@@ -912,7 +918,7 @@ public static class SeedSearcher
 
             bool Given(int slot, string[] wanted) => AllStarPayload.Covers(
                 AllStarPayload.Predict(
-                    runSeed, slot, criteria.UnlocksFor(slot), criteria.IsMultiplayer, allStarPrior),
+                    criteria.Rules, runSeed, slot, criteria.UnlocksFor(slot), criteria.IsMultiplayer, allStarPrior),
                 wanted);
 
             foreach (var (slot, wanted) in allStarBySlot)
@@ -934,7 +940,7 @@ public static class SeedSearcher
             var hands = new string[playerCount][];
             for (int slot = 0; slot < playerCount; slot++)
                 hands[slot] = AllStarPayload
-                    .Predict(runSeed, slot, criteria.UnlocksFor(slot), criteria.IsMultiplayer, prior)
+                    .Predict(criteria.Rules, runSeed, slot, criteria.UnlocksFor(slot), criteria.IsMultiplayer, prior)
                     .Select(c => c.TypeName).ToArray();
             return hands;
         }
@@ -958,7 +964,7 @@ public static class SeedSearcher
 
             bool CanTake(int slot, string[] wanted) => DraftPayload.CanTakeAll(
                 DraftPayload.Predict(
-                    runSeed, slot, criteria.Characters[slot], criteria.UnlocksFor(slot),
+                    criteria.Rules, runSeed, slot, criteria.Characters[slot], criteria.UnlocksFor(slot),
                     criteria.IsMultiplayer, criteria.Ascension, draftPrior,
                     criteria.AddedCardPoolsFor(slot)),
                 wanted);
@@ -983,7 +989,7 @@ public static class SeedSearcher
             var hands = new string[playerCount][][];
             for (int slot = 0; slot < playerCount; slot++)
                 hands[slot] = DraftPayload
-                    .Predict(runSeed, slot, criteria.Characters[slot], criteria.UnlocksFor(slot),
+                    .Predict(criteria.Rules, runSeed, slot, criteria.Characters[slot], criteria.UnlocksFor(slot),
                              criteria.IsMultiplayer, criteria.Ascension, prior,
                              criteria.AddedCardPoolsFor(slot))
                     .Select(reward => reward.Select(c => c.TypeName).ToArray())
@@ -1005,7 +1011,7 @@ public static class SeedSearcher
 
             foreach (var want in criteria.Events)
                 if (!acts[want.Act - 1].Events.Contains(want.Event)
-                    && !ActData.SharedEvents.Contains(want.Event)) return false;
+                    && !criteria.Rules.Acts.SharedEvents.Contains(want.Event)) return false;
 
             return true;
         }
@@ -1018,7 +1024,7 @@ public static class SeedSearcher
             if (!criteria.NeedsRun) return null;
 
             var run = RunGenerator.GenerateRun(
-                runSeed, criteria.Unlocks, criteria.IsMultiplayer, criteria.Characters, acts,
+                criteria.Rules, runSeed, criteria.Unlocks, criteria.IsMultiplayer, criteria.Characters, acts,
                 criteria.Ascension, criteria.NeedsShopRelics,
                 playerUnlocks: criteria.PlayerUnlocks,
                 withChestRelics: criteria.NeedsChestRelics,
@@ -1094,6 +1100,7 @@ public static class SeedSearcher
                 // the only place modifier identity reaches generation.
                 var ctxA = new AncientContext
                 {
+                    Rules = criteria.Rules,
                     ActIndex = actIndex,
                     DeckClearedByModifier = RunModifiers.AnyClearsDeck(criteria.Modifiers),
                 };
@@ -1141,7 +1148,7 @@ public static class SeedSearcher
                     ActDefinition[]? acts = null;
                     if (criteria.Act1 is not null || criteria.NeedsRun)
                     {
-                        acts = RunGenerator.SelectActs(runSeed, criteria.Unlocks, criteria.IsMultiplayer);
+                        acts = RunGenerator.SelectActs(criteria.Rules, runSeed, criteria.Unlocks, criteria.IsMultiplayer);
                         if (criteria.Act1 is not null
                             && !acts[0].Name.Equals(criteria.Act1, StringComparison.OrdinalIgnoreCase)) return;
                         if (!MapsCouldSatisfy(acts)) return;
@@ -1221,7 +1228,7 @@ public static class SeedSearcher
     public static double MatchProbability(SearchCriteria criteria, int sampleSize = 20000)
     {
         // Act 1 is one of two candidates, and the roll is independent of everything else.
-        double actFactor = criteria.Act1 is null ? 1.0 : 1.0 / ActData.ByIndex[0].Length;
+        double actFactor = criteria.Act1 is null ? 1.0 : 1.0 / criteria.Rules.Acts.ByIndex[0].Length;
 
         var plan = NeowPlan.Build(criteria);
         if (plan.IsEmpty) return actFactor;
@@ -1261,20 +1268,27 @@ public static class SeedSearcher
                 + "an Ancient's offer, a boss, an event, a card reward, a shop relic, a "
                 + "treasure chest or a Specialized starting card.");
 
-        if (c.Act1 is not null && !ActData.ByIndex[0].Any(a => a.Name.Equals(c.Act1, StringComparison.OrdinalIgnoreCase)))
+        // A character the branch does not have has no pools to predict from. Main has no Fool.
+        foreach (var ch in c.Characters.Concat(c.CharacterCardPools).Distinct())
+            if (!c.Rules.Relics.Has(ch))
+                throw new ArgumentException(
+                    $"{c.Rules.Label} ({c.Rules.Version}) has no {ch}. Pick another character, "
+                    + "or switch to the branch that has them.");
+
+        if (c.Act1 is not null && !c.Rules.Acts.ByIndex[0].Any(a => a.Name.Equals(c.Act1, StringComparison.OrdinalIgnoreCase)))
             throw new ArgumentException(
                 $"'{c.Act1}' is not an Act 1 map. Choose one of: " +
-                string.Join(", ", ActData.ByIndex[0].Select(a => a.Name)));
+                string.Join(", ", c.Rules.Acts.ByIndex[0].Select(a => a.Name)));
 
         // A solo profile that has never seen a non-default Act 1 map is given that map outright,
         // so asking for the other one can never match.
-        if (c.Act1 is not null && RunGenerator.ForcedCandidate(0, c.Unlocks, c.IsMultiplayer) is var forcedAct1
+        if (c.Act1 is not null && RunGenerator.ForcedCandidate(c.Rules, 0, c.Unlocks, c.IsMultiplayer) is var forcedAct1
             && forcedAct1 >= 0
-            && !ActData.ByIndex[0][forcedAct1].Name.Equals(c.Act1, StringComparison.OrdinalIgnoreCase))
+            && !c.Rules.Acts.ByIndex[0][forcedAct1].Name.Equals(c.Act1, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException(
-                $"A solo run on this profile always starts on {ActData.ByIndex[0][forcedAct1].Name}: the game "
+                $"A solo run on this profile always starts on {c.Rules.Acts.ByIndex[0][forcedAct1].Name}: the game "
                 + "hands you an act you have never played before it rolls, so Act 1 cannot be "
-                + $"{c.Act1} until you have seen {ActData.ByIndex[0][forcedAct1].Name} once.");
+                + $"{c.Act1} until you have seen {c.Rules.Acts.ByIndex[0][forcedAct1].Name} once.");
 
         ValidateAncientActs(c);
 
@@ -1375,7 +1389,7 @@ public static class SeedSearcher
 
             var slots = want.Slot < 0 ? Enumerable.Range(0, c.PlayerCount) : [want.Slot];
             if (slots.Any(s => CardCatalog
-                    .Offerable(c.Characters[s], c.UnlocksFor(s), c.IsMultiplayer, c.AddedCardPoolsFor(s))
+                    .Offerable(c.Rules, c.Characters[s], c.UnlocksFor(s), c.IsMultiplayer, c.AddedCardPoolsFor(s))
                     .Any(e => e.TypeName == want.Card)))
                 continue;
 
@@ -1417,7 +1431,7 @@ public static class SeedSearcher
 
         // The colourless pool, which is the same for everyone: no character to check against,
         // unlike every other card criterion here.
-        var pool = AllStarPayload.Pool(c.Unlocks, c.IsMultiplayer);
+        var pool = AllStarPayload.Pool(c.Rules, c.Unlocks, c.IsMultiplayer);
         foreach (var want in c.AllStar)
         {
             if (want.Slot >= c.PlayerCount)
@@ -1511,13 +1525,13 @@ public static class SeedSearcher
             foreach (int slot in slots)
             {
                 if (slot >= c.Characters.Count) continue;
-                var pool = SpecializedPayload.Pool(c.Characters[slot], c.UnlocksFor(slot), c.IsMultiplayer);
+                var pool = SpecializedPayload.Pool(c.Rules, c.Characters[slot], c.UnlocksFor(slot), c.IsMultiplayer);
                 if (pool.Any(e => e.TypeName == want.Card)) continue;
 
                 // "Any player" is only impossible when NOBODY could be given it, so keep
                 // looking before rejecting.
                 if (want.Slot < 0 && slots.Any(o => o != slot && o < c.Characters.Count
-                        && SpecializedPayload.Pool(c.Characters[o], c.UnlocksFor(o), c.IsMultiplayer)
+                        && SpecializedPayload.Pool(c.Rules, c.Characters[o], c.UnlocksFor(o), c.IsMultiplayer)
                             .Any(e => e.TypeName == want.Card)))
                     break;
 
@@ -1552,6 +1566,15 @@ public static class SeedSearcher
                         + string.Join(", ", NeowRelicPayload.BonesCursePool) + ".");
             }
 
+            // On main the curse is only promised when the Bones relics themselves cannot draw
+            // from Niche first, so asking for one of those AND the curse can never be satisfied.
+            if (want.PayloadCurse is not null
+                && want.Relics.FirstOrDefault(r => NeowRelicPayload.MovesCurse(c.Rules, r)) is { } mover)
+                throw new ArgumentException(
+                    $"{NeowRelicPayload.Display(mover)} can draw from the same stream as the curse when "
+                    + "it is claimed, so the curse cannot be promised alongside it on main. Ask for one "
+                    + "or the other.");
+
             int capacity = NeowRelicPayload.RelicCount(want.Relic.Slug);
             if (want.Relics.Count > capacity)
                 throw new ArgumentException(
@@ -1568,7 +1591,7 @@ public static class SeedSearcher
             foreach (var relic in want.Relics)
             {
                 bool Holds(int s) => s < c.Characters.Count && (shape == RelicPayloadShape.Capsule
-                    ? NeowRelicPayload.CapsuleOfferable(c.Characters, c.Unlocks, c.PlayerUnlocks, s)
+                    ? NeowRelicPayload.CapsuleOfferable(c.Rules, c.Characters, c.Unlocks, c.PlayerUnlocks, s)
                         .Any(r => r.Slug == relic)
                     : NeowRelicPayload.BonesList(s, c.Context).Any(r => r.Slug == relic));
 
@@ -1617,7 +1640,7 @@ public static class SeedSearcher
                     .Concat(Enumerable.Range(0, c.PlayerCount))
                     .Where(s => s < c.Characters.Count)
                     .Select(s => NeowCardPayload.Offerable(
-                        c.Characters[s], want.Relic.Slug, c.UnlocksFor(s), c.IsMultiplayer).ToList())
+                        c.Rules, c.Characters[s], want.Relic.Slug, c.UnlocksFor(s), c.IsMultiplayer).ToList())
                     .FirstOrDefault();
 
                 if (shape is not null)
@@ -1665,9 +1688,9 @@ public static class SeedSearcher
 
                 bool reachable = everySlot
                     ? slots.Count > 0 && slots.All(s => Holds(s, (ch, u) =>
-                        NeowCardPayload.Offerable(ch, want.Relic.Slug, u, c.IsMultiplayer)))
+                        NeowCardPayload.Offerable(c.Rules, ch, want.Relic.Slug, u, c.IsMultiplayer)))
                     : slots.Any(s => Holds(s, (ch, u) =>
-                        NeowCardPayload.Offerable(ch, want.Relic.Slug, u, c.IsMultiplayer)));
+                        NeowCardPayload.Offerable(c.Rules, ch, want.Relic.Slug, u, c.IsMultiplayer)));
                 if (reachable) continue;
 
                 // Split apart because the two are different mistakes: a card from the wrong
@@ -1678,7 +1701,7 @@ public static class SeedSearcher
                 // for a scroll to be taken from, and even when one is obtained its
                 // CardCreationOptions never set the IsCardReward flag that CharacterCards
                 // requires, so its payload reads the player's own pool whatever is ticked.
-                bool inSomePool = slots.Any(s => Holds(s, (ch, u) => CardCatalog.Offerable(ch, u, c.IsMultiplayer)));
+                bool inSomePool = slots.Any(s => Holds(s, (ch, u) => CardCatalog.Offerable(c.Rules, ch, u, c.IsMultiplayer)));
 
                 // What the relic draws differs by shape, so the "wrong rarity" half has to
                 // name the right thing: rares for the scrolls, multiplayer-only cards for
@@ -1872,7 +1895,7 @@ public static class SeedSearcher
     {
         foreach (var want in c.ChestRelicsWanted)
         {
-            if (ChestRelics.Find(want.Relic) is null)
+            if (ChestRelics.Find(c.Rules, want.Relic) is null)
                 throw new ArgumentException(
                     $"'{want.Relic}' is not a relic a treasure chest can offer. Chests roll "
                     + "Common, Uncommon or Rare from the SHARED pool, so Shop relics and each "
@@ -1910,13 +1933,13 @@ public static class SeedSearcher
     {
         foreach (var want in c.ShopRelicsWanted)
         {
-            var relic = ShopRelics.Find(want.Relic);
+            var relic = ShopRelics.Find(c.Rules, want.Relic);
             if (relic is null)
                 throw new ArgumentException(
                     $"'{want.Relic}' is not a shop relic. Only RelicRarity.Shop relics reach the "
                     + "third slot; the other two slots roll a rarity that depends on run state and "
                     + "cannot be searched. Choose one of: "
-                    + string.Join(", ", ShopRelics.All.Select(r => r.Slug)));
+                    + string.Join(", ", ShopRelics.All(c.Rules).Select(r => r.Slug)));
 
             if (want.Visit < 0)
                 throw new ArgumentException("shop visit must be 1 or higher.");
@@ -1926,7 +1949,7 @@ public static class SeedSearcher
                     $"P{want.Slot + 1} is not in a {c.PlayerCount}-player lobby.");
 
             // A character's own shop relic is only in that character's bag.
-            var owner = ShopRelics.OwnerOf(want.Relic);
+            var owner = ShopRelics.OwnerOf(c.Rules, want.Relic);
             if (owner is null) continue;
 
             if (want.Slot >= 0)
@@ -1957,10 +1980,10 @@ public static class SeedSearcher
     private static void ValidateActCriteria(SearchCriteria c)
     {
         foreach (var want in c.Bosses)
-            if (!ActCatalog.Bosses(want.Act).Any(b => b.TypeName == want.Boss))
+            if (!ActCatalog.Bosses(c.Rules, want.Act).Any(b => b.TypeName == want.Boss))
                 throw new ArgumentException(
                     $"Act {want.Act} never ends with '{ActCatalog.Display(want.Boss)}'. It can be: " +
-                    string.Join(", ", ActCatalog.Bosses(want.Act).Select(b => ActCatalog.Slug(b.TypeName))));
+                    string.Join(", ", ActCatalog.Bosses(c.Rules, want.Act).Select(b => ActCatalog.Slug(b.TypeName))));
 
         foreach (var want in c.Events)
         {
@@ -1968,16 +1991,16 @@ public static class SeedSearcher
                 throw new ArgumentException(
                     $"an event has to be within at least the first 1 of the order, got {want.WithinFirst}.");
 
-            if (!ActCatalog.EventNames(want.Act).Contains(want.Event))
+            if (!ActCatalog.EventNames(c.Rules, want.Act).Contains(want.Event))
                 throw new ArgumentException(
                     $"Act {want.Act} never offers '{ActCatalog.Display(want.Event)}'. It can offer: " +
-                    string.Join(", ", ActCatalog.EventNames(want.Act).Select(ActCatalog.Slug)));
+                    string.Join(", ", ActCatalog.EventNames(c.Rules, want.Act).Select(ActCatalog.Slug)));
         }
 
         // Each act's criteria have to fit on ONE of its maps — checking them one at a time
         // would pass a boss and an event that are individually reachable but never together.
-        int lastAct = ActData.ByIndex.Length;
-        foreach (var act in ActCatalog.ActNumbers)
+        int lastAct = c.Rules.Acts.ByIndex.Length;
+        foreach (var act in ActCatalog.ActNumbers(c.Rules))
         {
             var bosses = c.Bosses.Where(b => b.Act == act).ToList();
             var events = c.Events.Where(e => e.Act == act).ToList();
@@ -2000,8 +2023,8 @@ public static class SeedSearcher
                     : $"Act {act} has {slots} bosses, so it cannot be all {include.Count} of those.");
 
             // Maps this act could draw, once the Act 1 choice and any solo forced act are honoured.
-            int forced = RunGenerator.ForcedCandidate(act - 1, c.Unlocks, c.IsMultiplayer);
-            var maps = ActData.ByIndex[act - 1]
+            int forced = RunGenerator.ForcedCandidate(c.Rules, act - 1, c.Unlocks, c.IsMultiplayer);
+            var maps = c.Rules.Acts.ByIndex[act - 1]
                 .Where((m, j) => forced < 0 || j == forced)
                 .Where(m => act != 1 || c.Act1 is null || m.Name.Equals(c.Act1, StringComparison.OrdinalIgnoreCase))
                 .ToList();
@@ -2016,7 +2039,7 @@ public static class SeedSearcher
             var fitting = maps
                 .Where(m => include.All(b => m.Bosses.Any(x => x.Name == b)))
                 .Where(m => m.Bosses.Count(x => !exclude.Contains(x.Name)) >= slots)
-                .Where(m => events.All(e => m.Events.Contains(e.Event) || ActData.SharedEvents.Contains(e.Event)))
+                .Where(m => events.All(e => m.Events.Contains(e.Event) || c.Rules.Acts.SharedEvents.Contains(e.Event)))
                 .ToList();
 
             if (fitting.Count > 0) continue;
@@ -2048,11 +2071,11 @@ public static class SeedSearcher
         {
             var name = ancient.ToString();
             var acts = new List<int>();
-            for (int i = 0; i < ActData.ByIndex.Length; i++)
+            for (int i = 0; i < c.Rules.Acts.ByIndex.Length; i++)
             {
                 // Shared Ancients are handed to every act after the first.
-                bool own = ActData.ByIndex[i].Any(d => d.Ancients.Contains(name, StringComparer.OrdinalIgnoreCase));
-                bool shared = i > 0 && ActData.SharedAncients.Contains(name, StringComparer.OrdinalIgnoreCase);
+                bool own = c.Rules.Acts.ByIndex[i].Any(d => d.Ancients.Contains(name, StringComparer.OrdinalIgnoreCase));
+                bool shared = i > 0 && c.Rules.Acts.SharedAncients.Contains(name, StringComparer.OrdinalIgnoreCase);
                 if (own || shared) acts.Add(i + 1);
             }
             return acts;
@@ -2092,7 +2115,7 @@ public static class SeedSearcher
             // has to be the one the search will actually draw from. Reading the character's own
             // pool instead would refuse a card the seed does genuinely hand over.
             if (slots.Any(s => CardCatalog
-                    .Offerable(c.Characters[s], c.UnlocksFor(s), c.IsMultiplayer, c.AddedCardPoolsFor(s))
+                    .Offerable(c.Rules, c.Characters[s], c.UnlocksFor(s), c.IsMultiplayer, c.AddedCardPoolsFor(s))
                     .Any(e => e.TypeName == want.Card)))
                 continue;
 
@@ -2197,7 +2220,7 @@ public static class SeedSearcher
     {
         for (int s = 0; s < c.PlayerCount && s < c.Characters.Count; s++)
             foreach (var e in CardRewardGenerator.PoolFor(
-                         c.Characters[s], c.UnlocksFor(s), c.IsMultiplayer, c.AddedCardPoolsFor(s)))
+                         c.Rules, c.Characters[s], c.UnlocksFor(s), c.IsMultiplayer, c.AddedCardPoolsFor(s)))
                 if (e.TypeName == card) return e.Rarity == CardRarity.Rare;
         return false;
     }

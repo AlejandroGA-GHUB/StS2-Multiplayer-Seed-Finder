@@ -30,7 +30,8 @@
     bumping it after a repair edits one obvious file.
   -->
   <ItemGroup>
-    <None Include="../../baselines/verified-build.json" Link="verified-build.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../baselines/verified-build.main.json" Link="verified-build.main.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../baselines/verified-build.beta.json" Link="verified-build.beta.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!--

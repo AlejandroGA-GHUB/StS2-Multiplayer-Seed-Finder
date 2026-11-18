@@ -6,6 +6,12 @@ namespace Sts2.SeedFinder.Core.Neow;
 /// </summary>
 public sealed record NeowContext
 {
+    /// <summary>
+    /// The game branch the lobby is on. Required, never defaulted: main and beta shuffle
+    /// differently, and every <see cref="SearchCriteria"/> reads its branch from here.
+    /// </summary>
+    public required GameRules Rules { get; init; }
+
     public required int PlayerCount { get; init; }
 
     /// <summary>

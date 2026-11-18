@@ -45,25 +45,27 @@ internal static class MapPathPruning
 
     private static bool RepairPointType(ActMap map, MapPointType type, int targetCount, Rng rng)
     {
-        // Only unlocked points count and only unlocked points are candidates, which is what
-        // protects the three forced rows (v0.113 stopped counting a forced row toward the target).
-        int missing = targetCount - map.GetAllMapPoints().Count(p => p.PointType == type && p.CanBeModified);
+        // Only unlocked points are candidates, which is what protects the three forced rows. Beta
+        // (v0.113) also stopped counting a forced row toward the target; main still counts it.
+        bool newRules = map.Rules.NewMapRules;
+        int missing = targetCount - map.GetAllMapPoints()
+            .Count(p => p.PointType == type && (!newRules || p.CanBeModified));
         if (missing <= 0) return false;
 
         var candidates = map.GetAllMapPoints()
             .Where(p => p.PointType == MapPointType.Monster && p.CanBeModified)
             .ToList();
 
-        MapShuffle.Stable(candidates, rng, MapPointComparer.Instance);
+        MapShuffle.Stable(map.Rules, candidates, rng, MapPointComparer.Instance);
 
-        // Since v0.113 unknowns are spent once the monsters run out, shuffled separately and
-        // after them, so this costs a second draw for every type but Unknown itself.
-        if (type != MapPointType.Unknown)
+        // On beta (v0.113) unknowns are spent once the monsters run out, shuffled separately and
+        // after them, so this costs a second shuffle for every type but Unknown itself.
+        if (newRules && type != MapPointType.Unknown)
         {
             var unknowns = map.GetAllMapPoints()
                 .Where(p => p.PointType == MapPointType.Unknown && p.CanBeModified)
                 .ToList();
-            MapShuffle.Stable(unknowns, rng, MapPointComparer.Instance);
+            MapShuffle.Stable(map.Rules, unknowns, rng, MapPointComparer.Instance);
             candidates.AddRange(unknowns);
         }
 
@@ -207,7 +209,7 @@ internal static class MapPathPruning
     {
         foreach (var group in matchingSegments)
         {
-            MapShuffle.Unstable(group, rng);
+            MapShuffle.Unstable(map.Rules, group, rng);
             if (PruneAllButLast(map, group) != 0) return true;
             if (BreakAParentChildRelationship(group)) return true;
         }

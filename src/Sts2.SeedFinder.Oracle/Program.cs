@@ -26,9 +26,17 @@ internal static class Program
 
     private static Assembly _sts2 = null!;
 
+    /// <summary>
+    /// The rules of the branch Steam has installed, which is the only game this can test. Set
+    /// from the Steam manifest (or the version) at startup; <c>--branch main|beta</c> overrides.
+    /// </summary>
+    private static GameRules _rules = GameRules.Beta;
+
     private static int Main(string[] args)
     {
-        var gameDir = args.FirstOrDefault(a => !a.StartsWith("--"))
+        // The one positional argument, skipping the value --branch takes.
+        var gameDir = args.Where((a, i) => !a.StartsWith("--") && (i == 0 || args[i - 1] != "--branch"))
+                          .FirstOrDefault()
                       ?? DefaultGameDirs.FirstOrDefault(Directory.Exists);
 
         if (gameDir is null || !File.Exists(Path.Combine(gameDir, "sts2.dll")))
@@ -52,6 +60,19 @@ internal static class Program
             Console.WriteLine($"Game build: {doc.RootElement.GetProperty("version").GetString()} " +
                               $"({doc.RootElement.GetProperty("date").GetString()})");
         }
+
+        // One install, one branch: the Oracle can only hold our port to the game it can load.
+        int at = Array.IndexOf(args, "--branch");
+        var forced = at >= 0 && at + 1 < args.Length ? GameRules.Parse(args[at + 1]) : null;
+        var detected = Sts2.SeedFinder.Core.Install.GameInstall.Branch(Path.GetFullPath(Path.Combine(gameDir, "..")));
+        if (forced is null && detected is null)
+        {
+            Console.Error.WriteLine("Could not tell whether this install is on main or beta. Pass --branch main or --branch beta.");
+            return 1;
+        }
+        _rules = forced ?? GameRules.For(detected!.Value);
+        Console.WriteLine($"Checking against the {_rules.Label} branch's rules and tables ({_rules.Version})"
+                          + (forced is not null ? ", as asked." : ", which is what Steam has installed."));
         Console.WriteLine();
 
         int failures = 0;
@@ -295,7 +316,7 @@ internal static class Program
                 }
 
                 // 9 curse relics in co-op (Silver Crucible is singleplayer-only).
-                var ctx = new Sts2.SeedFinder.Core.Neow.NeowContext { PlayerCount = 2 };
+                var ctx = new Sts2.SeedFinder.Core.Neow.NeowContext { Rules = _rules, PlayerCount = 2 };
                 var candidates = Sts2.SeedFinder.Core.Neow.NeowGenerator.CurseCandidates(ctx);
                 int theirs = GameNextInt(NewGameRng(expectedSeed), 0, candidates.Count);
                 var mine = Sts2.SeedFinder.Core.Neow.NeowGenerator.PredictCurse(runSeed, slot, ctx);
@@ -400,7 +421,7 @@ internal static class Program
         return (List<int>)m.Invoke(null, new object[] { items, rng })!;
     }
 
-    private static void MyShuffle<T>(List<T> list, Sts2.SeedFinder.Core.Rng rng) => rng.UnstableShuffle(list);
+    private static void MyShuffle<T>(List<T> list, Sts2.SeedFinder.Core.Rng rng) => _rules.Shuffle(rng, list);
 
     /// <summary>
     /// The Ascension 10 second-boss draw, against the game's own <c>Rng.NextItem</c>.
@@ -446,7 +467,7 @@ internal static class Program
         // 2. The shortcut itself, for every curse relic and player count that can occur.
         foreach (int players in (int[])[2, 3, 4])
         {
-            var ctx = new NeowContext { PlayerCount = players };
+            var ctx = new NeowContext { Rules = _rules, PlayerCount = players };
             var candidates = NeowGenerator.CurseCandidates(ctx).ToList();
 
             for (int index = 0; index < candidates.Count && bad.Count < 5; index++)
@@ -492,9 +513,9 @@ internal static class Program
         // way a reward indexes into a character pool, so a misread rarity there is the same
         // class of silent error.
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var everyPool = Sts2.SeedFinder.Core.Cards.CardCatalog.Characters
-            .Select(Sts2.SeedFinder.Core.Cards.CardPoolData.For)
-            .Append(Sts2.SeedFinder.Core.Cards.CardPoolData.Colorless);
+        var everyPool = _rules.Characters
+            .Select(_rules.Cards.For)
+            .Append(_rules.Cards.Colorless);
 
         foreach (var pool in everyPool)
         foreach (var entry in pool)
@@ -560,9 +581,9 @@ internal static class Program
         var bad = new List<string>();
         int checkedCount = 0;
 
-        var all = Sts2.SeedFinder.Core.Acts.RelicPoolData.SharedRelics
-            .Concat(Enum.GetValues<Sts2.SeedFinder.Core.Acts.Character>()
-                .SelectMany(Sts2.SeedFinder.Core.Acts.RelicPoolData.RelicsFor));
+        var all = _rules.Relics.SharedRelics
+            .Concat(_rules.Characters
+                .SelectMany(_rules.Relics.RelicsFor));
 
         foreach (var entry in all)
         {
@@ -600,7 +621,7 @@ internal static class Program
         if (raritiesField?.GetValue(null) is System.Collections.IEnumerable set)
         {
             var gameRarities = set.Cast<object>().Select(o => o.ToString()!).ToHashSet(StringComparer.Ordinal);
-            var ours = Sts2.SeedFinder.Core.Acts.RelicPoolData.GrabBagRarities.ToHashSet(StringComparer.Ordinal);
+            var ours = Sts2.SeedFinder.Core.Acts.RelicTables.GrabBagRarities.ToHashSet(StringComparer.Ordinal);
             if (!gameRarities.SetEquals(ours))
                 bad.Add($"grab-bag rarities ours=[{string.Join(",", ours)}] game=[{string.Join(",", gameRarities)}]");
         }
@@ -711,9 +732,9 @@ internal static class Program
         const float RareOdds = 0.03f;      // CardRarityOdds.RegularRareOdds below Ascension 7
         const float Growth = 0.01f;        // CardRarityOdds.RarityGrowth, same gate
 
-        foreach (var character in Sts2.SeedFinder.Core.Cards.CardCatalog.Characters)
+        foreach (var character in _rules.Characters)
         {
-            var pool = Sts2.SeedFinder.Core.Cards.CardRewardGenerator.PoolFor(character);
+            var pool = Sts2.SeedFinder.Core.Cards.CardRewardGenerator.PoolFor(_rules, character);
 
             for (ulong seed = 0; seed < 120 && bad.Count < 5; seed++)
             {
@@ -755,7 +776,7 @@ internal static class Program
                     }
 
                     var mine = Sts2.SeedFinder.Core.Cards.CardRewardGenerator
-                        .FirstFight(runSeed, slot, character);
+                        .FirstFight(_rules, runSeed, slot, character);
 
                     if (mine.HasPotion != hasPotion)
                         bad.Add($"{character} seed#{seed} P{slot + 1}: potion ours={mine.HasPotion} game={hasPotion}");
@@ -826,12 +847,12 @@ internal static class Program
                 bad.Add($"{typeName} hands out {literals[0]} cards, we predict {ours}");
         }
 
-        foreach (var character in Sts2.SeedFinder.Core.Cards.CardCatalog.Characters)
+        foreach (var character in _rules.Characters)
         {
-            var pool = Sts2.SeedFinder.Core.Cards.CardRewardGenerator.PoolFor(character);
+            var pool = Sts2.SeedFinder.Core.Cards.CardRewardGenerator.PoolFor(_rules, character);
             var rares = pool.Where(c => c.Rarity == Sts2.SeedFinder.Core.Cards.CardRarity.Rare).ToList();
-            var massivePool = Sts2.SeedFinder.Core.Cards.NeowCardPayload.MassiveScrollPool(character);
-            var colorlessPool = Sts2.SeedFinder.Core.Cards.CardRewardGenerator.ColorlessPool();
+            var massivePool = Sts2.SeedFinder.Core.Cards.NeowCardPayload.MassiveScrollPool(_rules, character);
+            var colorlessPool = Sts2.SeedFinder.Core.Cards.CardRewardGenerator.ColorlessPool(_rules);
 
             foreach (var slug in Sts2.SeedFinder.Core.Cards.NeowCardPayload.Predictable)
             {
@@ -946,7 +967,7 @@ internal static class Program
                         }
 
                         var mine = Sts2.SeedFinder.Core.Cards.NeowCardPayload
-                            .Generate(runSeed, slot, character, slug)
+                            .Generate(_rules, runSeed, slot, character, slug)
                             .Select(c => c.TypeName)
                             .ToList();
 
@@ -1020,19 +1041,36 @@ internal static class Program
                 }
 
                 // 3. The Bones shuffle, through the game's own UnstableShuffle on the player's
-                //    NonCombatGeneration stream, then 4. the curse off the same stream.
+                //    NonCombatGeneration stream (beta) or Rewards stream (main), then 4. the
+                //    curse: off the same stream on beta, off the run's Niche stream on main.
                 foreach (int players in new[] { 1, 2 })
                 {
                     if (slot >= players) continue;
-                    var ctx = new NeowContext { PlayerCount = players };
+                    var ctx = new NeowContext { Rules = _rules, PlayerCount = players };
                     var list = NeowRelicPayload.BonesList(slot, ctx).Select(r => r.Slug).ToList();
-                    var ncg = NewGameRng(unchecked(runSeed + (ulong)slot), "non_combat_generation");
+                    var ncg = NewGameRng(unchecked(runSeed + (ulong)slot),
+                        _rules.BonesOnNonCombatGeneration ? "non_combat_generation" : "rewards");
                     shuffle.Invoke(null, new object[] { list, ncg });
                     var bones = NeowRelicPayload.BonesRelics(runSeed, slot, ctx);
                     var mine = bones.Select(r => r.Slug).ToList();
                     if (!mine.SequenceEqual(list.Take(2)))
                         bad.Add($"seed {seed} {players}P P{slot + 1} bones: game {string.Join("+", list.Take(2))}, "
                                 + $"ours {string.Join("+", mine)}");
+
+                    if (!_rules.BonesOnNonCombatGeneration)
+                    {
+                        // Main promises the Niche draw only when it is certainly the run's first;
+                        // when it does promise one, it has to be the game's.
+                        var niche = (string)nextItem.Invoke(NewGameRng(runSeed, "niche"),
+                                                            new object[] { NeowRelicPayload.BonesCursePool })!;
+                        var promised = NeowRelicPayload.BonesCurse(runSeed, slot, ctx, bones,
+                            Enumerable.Repeat(Character.Ironclad, players).ToList(), new UnlockState(), null);
+                        if (promised is null) continue;
+                        curses++;
+                        if (niche != promised)
+                            bad.Add($"seed {seed} {players}P P{slot + 1} curse: game {niche}, ours {promised}");
+                        continue;
+                    }
 
                     if (mine.Any(s => NeowRelicPayload.ShapeOf(s) == RelicPayloadShape.Capsule)) continue;
                     foreach (var dealt in mine)
@@ -1103,7 +1141,7 @@ internal static class Program
     {
         var bad = new List<string>();
 
-        foreach (var act in Sts2.SeedFinder.Core.Acts.ActData.All)
+        foreach (var act in _rules.Acts.All)
         {
             var bosses = act.Bosses.Select(b => b.Name).ToList();
             for (ulong seed = 0; seed < 60 && bad.Count < 3; seed++)
@@ -1125,7 +1163,7 @@ internal static class Program
 
         return Check("Double Boss second draw vs game Rng.NextItem", bad.Count == 0,
             bad.Count == 0
-                ? $"{Sts2.SeedFinder.Core.Acts.ActData.All.Length} acts x 60 seeds x every first boss matched"
+                ? $"{_rules.Acts.All.Length} acts x 60 seeds x every first boss matched"
                 : string.Join(" | ", bad));
     }
 
@@ -1176,7 +1214,7 @@ internal static class Program
     /// </summary>
     private static int CheckNeowFullOffer()
     {
-        var ctx = new Sts2.SeedFinder.Core.Neow.NeowContext { PlayerCount = 2 };
+        var ctx = new Sts2.SeedFinder.Core.Neow.NeowContext { Rules = _rules, PlayerCount = 2 };
         var curses = Sts2.SeedFinder.Core.Neow.NeowGenerator.CurseCandidates(ctx);
         var bad = new List<string>();
 
@@ -1253,7 +1291,7 @@ internal static class Program
     private static int CheckAncientOffers()
     {
         var bad = new List<string>();
-        var ctx = new AncientContext();
+        var ctx = new AncientContext { Rules = _rules };
 
         for (ulong i = 0; i < 400 && bad.Count < 4; i++)
         {

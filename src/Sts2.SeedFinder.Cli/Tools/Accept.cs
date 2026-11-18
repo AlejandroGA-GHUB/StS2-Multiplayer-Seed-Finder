@@ -1,3 +1,4 @@
+using Sts2.SeedFinder.Core;
 using Sts2.SeedFinder.Core.Install;
 
 namespace Sts2.SeedFinder.Cli.Tools;
@@ -31,6 +32,13 @@ public static class Accept
             return 1;
         }
 
+        if (release.Branch is not { } branch)
+        {
+            Console.Error.WriteLine("Could not tell whether your game is on Steam's main or beta branch,");
+            Console.Error.WriteLine("so there is no knowing which branch's record this would be.");
+            return 1;
+        }
+
         if (release.HasMods)
         {
             Console.Error.WriteLine("A mods folder is present. Recording a modded install as verified");
@@ -50,7 +58,7 @@ public static class Accept
         var repo = FindRepoRoot();
         if (repo is null)
         {
-            Console.Error.WriteLine("Run this from a source checkout: verified-build.json is a committed file.");
+            Console.Error.WriteLine("Run this from a source checkout: verified-build.<branch>.json is a committed file.");
             return 1;
         }
 
@@ -58,11 +66,11 @@ public static class Accept
             release.Version ?? "unknown",
             release.AssemblyHash,
             DateTime.UtcNow.ToString("yyyy-MM-dd"));
-        record.Save(VerifiedBuild.FolderIn(repo));
+        record.Save(branch, VerifiedBuild.FolderIn(repo));
 
         Console.WriteLine();
-        Console.WriteLine($"Recorded {record.Version} in "
-                          + Path.Combine(VerifiedBuild.Folder, VerifiedBuild.FileName));
+        Console.WriteLine($"Recorded {record.Version} as the {GameRules.For(branch).Label} branch's build in "
+                          + Path.Combine(VerifiedBuild.Folder, VerifiedBuild.FileNameFor(branch)));
         Console.WriteLine("Rebuild once so the app picks it up, and the banner will go.");
         if (!runAlreadyVerified)
         {
@@ -92,7 +100,7 @@ public static class Accept
         if (dll is null) return;
 
         var release = GameInstall.ReadRelease(GameInstall.Find());
-        var comparison = MethodSnapshots.Compare(dll, release.Version ?? "unknown", MethodSnapshots.Load());
+        var comparison = MethodSnapshots.Compare(dll, release.Version ?? "unknown", MethodSnapshots.Load(release.Branch), release.Branch);
         if (comparison.Incomparable is null && comparison.Changed.Count == 0 && comparison.Missing.Count == 0)
             return;
 

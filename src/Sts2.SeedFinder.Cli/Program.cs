@@ -21,7 +21,17 @@ internal static class Program
     /// means repair.bat's "record your game version as verified" updates this too, and a stamp can
     /// never claim a build the checkout was never checked against.
     /// </summary>
-    private static string GameVersion => VerifiedBuild.Load().Version;
+    /// <summary>
+    /// The game version a branch's predictions are for: the installed game's own version when
+    /// Steam has that branch installed, otherwise the build the branch was verified against.
+    /// </summary>
+    private static string VersionOf(GameRules rules)
+    {
+        var release = GameInstall.ReadRelease(GameInstall.Find());
+        return release.Branch == rules.Branch && release.Version is { } installed
+            ? installed
+            : VerifiedBuild.Load(rules.Branch).Version;
+    }
 
     /// <summary>How much of each act's event order to print. The whole thing is ~28 entries.</summary>
     private const int EventsShown = 8;
@@ -61,8 +71,12 @@ internal static class Program
             // what tells you whether that is what broke.
             int rf = Array.IndexOf(args, "--refresh");
             if (rf >= 0)
+            {
+                int br = Array.IndexOf(args, "--branch");
                 return Tools.Refresh.Run(OptionalValue(args, rf),
-                    force: args.Contains("--force"), dryRun: args.Contains("--dry-run"));
+                    force: args.Contains("--force"), dryRun: args.Contains("--dry-run"),
+                    branchArg: br >= 0 ? OptionalValue(args, br) : null);
+            }
 
             // --doctor is the triage front door: which layer broke, what still works, what to
             // type next. repair.bat wraps it for people who do not use a terminal.
@@ -111,6 +125,7 @@ internal static class Program
 
     private static NeowContext ContextOf(Options o) => new()
     {
+        Rules = o.Rules,
         PlayerCount = o.PlayerCount,
         AllCharactersUnlocked = !o.NotAllCharactersUnlocked,
         ScrollBoxesAvailable = !o.NoScrollBoxes,
@@ -126,7 +141,7 @@ internal static class Program
         var offers = NeowGenerator.PredictAllOffers(SeedCodec.RunSeed(seed), ctx);
 
         Console.WriteLine();
-        Console.WriteLine($"  seed {seed}   ({(opts.PlayerCount == 1 ? "singleplayer" : $"{opts.PlayerCount}-player co-op")}, StS2 {GameVersion})");
+        Console.WriteLine($"  seed {seed}   ({(opts.PlayerCount == 1 ? "singleplayer" : $"{opts.PlayerCount}-player co-op")}, StS2 {VersionOf(opts.Rules)}, {opts.Rules.Label} branch)");
         Console.WriteLine($"  run seed hash: {SeedCodec.RunSeed(seed)}");
         Console.WriteLine();
         Console.WriteLine("  Neow's offer, by lobby slot (Act 1):");
@@ -163,7 +178,7 @@ internal static class Program
         if (!NeowCardPayload.IsPredictable(relic.Slug)) return "";
 
         var cards = NeowCardPayload.Generate(
-            SeedCodec.RunSeed(seed), slot, opts.Characters[slot], relic.Slug,
+            opts.Rules, SeedCodec.RunSeed(seed), slot, opts.Characters[slot], relic.Slug,
             isMultiplayer: opts.PlayerCount > 1, ascension: opts.Ascension);
 
         if (cards.Count == 0) return "";
@@ -193,7 +208,7 @@ internal static class Program
         var unlocks = new UnlockState();
         if (NeowRelicPayload.ShapeOf(relic.Slug) == RelicPayloadShape.Capsule)
             return "  -> " + string.Join(", ", NeowRelicPayload.Capsule(
-                runSeed, slot, opts.Characters, unlocks, null, relic.Slug)
+                opts.Rules, runSeed, slot, opts.Characters, unlocks, null, relic.Slug)
                 .Select(r => NeowRelicPayload.Display(r.Slug)));
 
         var ctx = ContextOf(opts);
@@ -280,7 +295,7 @@ internal static class Program
         int prior = slot < priorDraws.Length ? priorDraws[slot] : 0;
 
         var hallway = CardRewardGenerator.Hallway(
-            SeedCodec.RunSeed(seed), slot, opts.Characters[slot],
+            opts.Rules, SeedCodec.RunSeed(seed), slot, opts.Characters[slot],
             CardRewardGenerator.MaxPredictableFight, opts.Ascension,
             new Sts2.SeedFinder.Core.Acts.UnlockState(), prior, opts.PlayerCount > 1,
             CharacterCardsModifier.AddedFor(opts.Characters[slot], opts.CharacterCardPools));
@@ -306,7 +321,7 @@ internal static class Program
                 $"got {opts.Characters.Count}.");
 
         var run = Sts2.SeedFinder.Core.Acts.RunGenerator.GenerateRun(
-            SeedCodec.RunSeed(seed),
+            opts.Rules, SeedCodec.RunSeed(seed),
             new Sts2.SeedFinder.Core.Acts.UnlockState(),
             isMultiplayer: opts.PlayerCount > 1,
             characters: opts.Characters,
@@ -437,6 +452,7 @@ internal static class Program
                 var branches = AncientOffers.Branches(
                     ancient, runSeed, slot, new AncientContext
                     {
+                        Rules = opts.Rules,
                         ActIndex = act,
                         DeckClearedByModifier = RunModifiers.AnyClearsDeck(opts.Modifiers),
                     });
@@ -487,7 +503,7 @@ internal static class Program
             foreach (var slot in looking)
                 if (CardCatalog.FindIn(
                         NeowCardPayload.Offerable(
-                            opts.Characters[slot], relic.Slug, null, opts.PlayerCount > 1),
+                            opts.Rules, opts.Characters[slot], relic.Slug, null, opts.PlayerCount > 1),
                         name) is { } hit) { found = hit; break; }
 
             resolved.Add(found ?? throw new ArgumentException(
@@ -786,7 +802,7 @@ internal static class Program
     {
         Console.WriteLine($"""
 
-          sts2seed — Slay the Spire 2 co-op seed finder (game {GameVersion})
+          sts2seed — Slay the Spire 2 co-op seed finder (main {VersionOf(GameRules.Main)}, beta {VersionOf(GameRules.Beta)})
 
           Searches Neow's full Act 1 offer: the curse-branch relic and both positive
           options. In co-op each player rolls their own offer, so you can require
@@ -824,6 +840,9 @@ internal static class Program
                                seed does not decide what anybody picks.
             --act1 <map>       overgrowth | underdocks. Default: either. Rolled on its own
                                RNG, so this is close to free and is tested first.
+            --branch B         main | beta: which Steam branch's game to predict. The two run
+                               different builds, so a seed plays differently on each.
+                               Default: the branch Steam has installed.
             --players N        Lobby size, 1-4. 1 is a singleplayer run. Default: 2
             --require <who>    any | all | p1,p2,...   Default: any. The fallback for every
                                --relic that does not name its own.
@@ -1158,6 +1177,13 @@ internal static class Program
         /// final act a second boss.
         /// </summary>
         public int Ascension { get; init; }
+
+        /// <summary>
+        /// --branch: whose game the search predicts. Steam runs main and beta builds side by side
+        /// and a seed generates differently on each. Without the flag, the branch Steam has
+        /// installed; see <see cref="ResolveRules"/>.
+        /// </summary>
+        public GameRules Rules { get; init; } = GameRules.Beta;
         public int PlayerCount { get; init; } = 2;
         public SlotRequirement Requirement { get; init; } = SlotRequirement.Any;
         public IReadOnlyList<int> RequiredSlots { get; init; } = Array.Empty<int>();
@@ -1180,6 +1206,8 @@ internal static class Program
 
         public static Options Parse(string[] args)
         {
+            var rules = ResolveRules(args);
+
             if (args.Contains("--list"))
             {
                 Console.WriteLine("\n  CURSE BRANCH (exactly one is always offered):\n");
@@ -1203,33 +1231,33 @@ internal static class Program
                 // requests. The other two slots roll a rarity that depends on run state.
                 Console.WriteLine("\n  SHOP RELICS, third slot (use with --shop <player>:<relic>[:<visit>]):\n");
                 Console.WriteLine("      " + string.Join(", ",
-                    RelicPoolData.SharedRelics.Where(r => r.Rarity == "Shop").Select(r => r.Slug)));
-                foreach (var c in Enum.GetValues<Sts2.SeedFinder.Core.Acts.Character>())
-                    foreach (var r in RelicPoolData.RelicsFor(c).Where(r => r.Rarity == "Shop"))
+                    rules.Relics.SharedRelics.Where(r => r.Rarity == "Shop").Select(r => r.Slug)));
+                foreach (var c in rules.Characters)
+                    foreach (var r in rules.Relics.RelicsFor(c).Where(r => r.Rarity == "Shop"))
                         Console.WriteLine($"      {r.Slug,-20} ({c} only)");
 
                 Console.WriteLine("\n  BOSSES (use with --boss <act>:<boss>):\n");
-                foreach (var act in ActCatalog.ActNumbers)
-                    foreach (var group in ActCatalog.Bosses(act).GroupBy(b => b.Map))
+                foreach (var act in ActCatalog.ActNumbers(rules))
+                    foreach (var group in ActCatalog.Bosses(rules, act).GroupBy(b => b.Map))
                         Console.WriteLine($"    act {act}, {group.Key,-11} " +
                                           string.Join(", ", group.Select(b => ActCatalog.Slug(b.TypeName))));
 
                 Console.WriteLine("\n  EVENTS (use with --event <act>:<event>[:<within-first>]):\n");
-                foreach (var act in ActCatalog.ActNumbers)
+                foreach (var act in ActCatalog.ActNumbers(rules))
                 {
                     Console.WriteLine($"    act {act}:");
-                    Console.WriteLine("      " + string.Join(", ", ActCatalog.EventNames(act).Select(ActCatalog.Slug)));
+                    Console.WriteLine("      " + string.Join(", ", ActCatalog.EventNames(rules, act).Select(ActCatalog.Slug)));
                 }
 
                 // Rares are omitted deliberately: the first fight's rarity roll cannot reach
                 // them, so listing them would only invite a search with no answers.
                 Console.WriteLine("\n  FIRST FIGHT CARDS (use with --card <player>:<card>):\n");
-                foreach (var c in CardCatalog.Characters)
+                foreach (var c in rules.Characters)
                 {
                     Console.WriteLine($"    {c.ToString().ToLowerInvariant()}:");
                     foreach (var rarity in CardCatalog.FirstFightRarities)
                         Console.WriteLine($"      {rarity.ToString().ToLowerInvariant(),-9} " +
-                            string.Join(", ", CardCatalog.FirstFightOfferable(c)
+                            string.Join(", ", CardCatalog.FirstFightOfferable(rules, c)
                                 .Where(e => e.Rarity == rarity)
                                 .Select(e => CardCatalog.Slug(e.TypeName))));
                 }
@@ -1237,7 +1265,7 @@ internal static class Program
                 Environment.Exit(0);
             }
 
-            var o = new Options();
+            var o = new Options { Rules = rules };
             for (int i = 0; i < args.Length; i++)
             {
                 string Next(string flag) => i + 1 < args.Length
@@ -1256,7 +1284,7 @@ internal static class Program
                         o = o with { Ancients = o.Ancients.Append(ParseAncientRelic(Next("--ancient-relic"))).ToList() };
                         break;
                     case "--boss":
-                        o = o with { Bosses = o.Bosses.Append(ParseBoss(Next("--boss"))).ToList() };
+                        o = o with { Bosses = o.Bosses.Append(ParseBoss(o.Rules, Next("--boss"))).ToList() };
                         break;
                     case "--ascension":
                     case "-a":
@@ -1266,7 +1294,7 @@ internal static class Program
                         o = o with { Ascension = Math.Max(o.Ascension, AscensionLevels.DoubleBoss) };
                         break;
                     case "--event":
-                        o = o with { Events = o.Events.Append(ParseEvent(Next("--event"))).ToList() };
+                        o = o with { Events = o.Events.Append(ParseEvent(o.Rules, Next("--event"))).ToList() };
                         break;
                     case "--modifier":
                         o = o with { Modifiers = o.Modifiers.Append(ParseModifier(Next("--modifier"))).ToList() };
@@ -1324,6 +1352,7 @@ internal static class Program
                                 .ToArray(),
                         };
                         break;
+                    case "--branch": Next("--branch"); break;  // read up front, by ResolveRules
                     case "--any-order": o = o with { AnyOrder = true }; break;
                     case "--not-all-characters": o = o with { NotAllCharactersUnlocked = true }; break;
                     case "--no-scroll-boxes":    o = o with { NoScrollBoxes = true }; break;
@@ -1346,6 +1375,13 @@ internal static class Program
                         throw new ArgumentException($"unknown argument '{args[i]}'");
                 }
             }
+
+            // Before anything is looked up in a character's pools, which this branch may not have.
+            foreach (var c in o.Characters.Concat(o.CharacterCardPools))
+                if (!o.Rules.Characters.Contains(c))
+                    throw new ArgumentException(
+                        $"the {o.Rules.Label} branch ({o.Rules.Version}) has no {c}. "
+                        + $"Use --branch {(o.Rules.Branch == GameBranch.Main ? "beta" : "main")} to predict the other one.");
 
             foreach (var s in o.RequiredSlots)
                 if (s < 0 || s >= o.PlayerCount)
@@ -1405,7 +1441,7 @@ internal static class Program
                 o = o with { ShopRelicsWanted = o.ShopArgs.Select(s => ParseShop(s, o)).ToList() };
 
             if (o.ChestArgs.Count > 0)
-                o = o with { ChestRelicsWanted = o.ChestArgs.Select(ParseChest).ToList() };
+                o = o with { ChestRelicsWanted = o.ChestArgs.Select(s => ParseChest(o.Rules, s)).ToList() };
 
             if (o.PickArgs.Count > 0)
                 o = o with { NeowPicks = o.PickArgs.Select(s => ParsePick(s, o)).ToList() };
@@ -1506,7 +1542,7 @@ internal static class Program
             var pools = slot < 0 ? Enumerable.Range(0, o.PlayerCount) : [slot];
             foreach (var i in pools)
                 if (CardCatalog.Find(
-                        o.Characters[i], parts[1], isMultiplayer: o.PlayerCount > 1,
+                        o.Rules, o.Characters[i], parts[1], isMultiplayer: o.PlayerCount > 1,
                         addedCharacters: CharacterCardsModifier.AddedFor(
                             o.Characters[i], o.CharacterCardPools)) is { } found)
                     return new CardCriterion(slot, found, fight);
@@ -1556,8 +1592,8 @@ internal static class Program
             var pools = slot < 0 ? Enumerable.Range(0, o.PlayerCount) : [slot];
             foreach (var i in pools)
             {
-                var pool = SpecializedPayload.Pool(o.Characters[i], null, o.PlayerCount > 1);
-                if (CardCatalog.Find(o.Characters[i], parts[1], isMultiplayer: o.PlayerCount > 1) is { } found
+                var pool = SpecializedPayload.Pool(o.Rules, o.Characters[i], null, o.PlayerCount > 1);
+                if (CardCatalog.Find(o.Rules, o.Characters[i], parts[1], isMultiplayer: o.PlayerCount > 1) is { } found
                     && pool.Any(e => e.TypeName == found))
                     return new SpecializedCriterion(slot, found);
             }
@@ -1592,7 +1628,7 @@ internal static class Program
             var pools = slot < 0 ? Enumerable.Range(0, o.PlayerCount) : [slot];
             foreach (var i in pools)
                 if (CardCatalog.Find(
-                        o.Characters[i], parts[1], isMultiplayer: o.PlayerCount > 1,
+                        o.Rules, o.Characters[i], parts[1], isMultiplayer: o.PlayerCount > 1,
                         addedCharacters: CharacterCardsModifier.AddedFor(
                             o.Characters[i], o.CharacterCardPools)) is { } found)
                     return new DraftCriterion(slot, found);
@@ -1618,7 +1654,7 @@ internal static class Program
 
             int slot = ParseSlot(parts[0], o, "--all-star");
 
-            if (CardCatalog.FindColorless(parts[1], null, o.PlayerCount > 1) is { } found)
+            if (CardCatalog.FindColorless(o.Rules, parts[1], null, o.PlayerCount > 1) is { } found)
                 return new AllStarCriterion(slot, found);
 
             throw new ArgumentException(
@@ -1654,7 +1690,7 @@ internal static class Program
                 throw new ArgumentException($"bad player '{parts[0]}' — use p1, p2, ... or any");
             }
 
-            var relic = ShopRelics.Find(parts[1])
+            var relic = ShopRelics.Find(o.Rules, parts[1])
                 ?? throw new ArgumentException(
                     $"'{parts[1]}' is not a shop relic. Use --list to see them all.");
 
@@ -1672,7 +1708,7 @@ internal static class Program
         /// No player slot: the chest is a shared pick, so the seed decides what is on the table
         /// and the party decides who takes it.
         /// </summary>
-        private static ChestRelicCriterion ParseChest(string s)
+        private static ChestRelicCriterion ParseChest(GameRules rules, string s)
         {
             var parts = s.Split(':', 3, StringSplitOptions.TrimEntries);
             if (parts.Length < 2)
@@ -1682,7 +1718,7 @@ internal static class Program
             if (!int.TryParse(parts[0], out var act) || act is < 1 or > 3)
                 throw new ArgumentException($"--chest act must be 1, 2 or 3, got '{parts[0]}'");
 
-            var relic = ChestRelics.Find(parts[1])
+            var relic = ChestRelics.Find(rules, parts[1])
                 ?? throw new ArgumentException(
                     $"'{parts[1]}' is not a relic a chest can offer. Chests roll Common, Uncommon "
                     + "or Rare from the shared pool. Use --list to see them.");
@@ -1723,9 +1759,9 @@ internal static class Program
         /// "2:kaiser_crab" — the act, 1-based, and a boss it must end with. A leading "!" or
         /// "not " on the boss negates it: "3:!queen" finds runs the Queen stays out of.
         /// </summary>
-        private static BossCriterion ParseBoss(string s)
+        private static BossCriterion ParseBoss(GameRules rules, string s)
         {
-            var (act, name) = SplitAct(s, "--boss", "<act>:[!]<boss>");
+            var (act, name) = SplitAct(rules, s, "--boss", "<act>:[!]<boss>");
 
             bool exclude = false;
             foreach (var prefix in (string[])["!", "not ", "not-", "no "])
@@ -1736,9 +1772,9 @@ internal static class Program
                 break;
             }
 
-            return new BossCriterion(act, ActCatalog.FindBoss(act, name) ?? throw new ArgumentException(
+            return new BossCriterion(act, ActCatalog.FindBoss(rules, act, name) ?? throw new ArgumentException(
                 $"Act {act} never ends with '{name}'. Try: " +
-                string.Join(", ", ActCatalog.Bosses(act).Select(b => ActCatalog.Slug(b.TypeName)))), exclude);
+                string.Join(", ", ActCatalog.Bosses(rules, act).Select(b => ActCatalog.Slug(b.TypeName)))), exclude);
         }
 
         private static int ParseAscension(string s)
@@ -1751,9 +1787,9 @@ internal static class Program
         }
 
         /// <summary>"1:trash_heap" or "1:trash_heap:5" — act, event, and how far into the order.</summary>
-        private static EventCriterion ParseEvent(string s)
+        private static EventCriterion ParseEvent(GameRules rules, string s)
         {
-            var (act, rest) = SplitAct(s, "--event", "<act>:<event>[:<within-first>]");
+            var (act, rest) = SplitAct(rules, s, "--event", "<act>:<event>[:<within-first>]");
 
             int within = 3;
             var colon = rest.LastIndexOf(':');
@@ -1765,20 +1801,46 @@ internal static class Program
                 rest = rest[..colon];
             }
 
-            return new EventCriterion(act, ActCatalog.FindEvent(act, rest) ?? throw new ArgumentException(
+            return new EventCriterion(act, ActCatalog.FindEvent(rules, act, rest) ?? throw new ArgumentException(
                 $"Act {act} never offers '{rest}'. Try: " +
-                string.Join(", ", ActCatalog.EventNames(act).Select(ActCatalog.Slug))), within);
+                string.Join(", ", ActCatalog.EventNames(rules, act).Select(ActCatalog.Slug))), within);
         }
 
-        private static (int Act, string Name) SplitAct(string s, string flag, string shape)
+        private static (int Act, string Name) SplitAct(GameRules rules, string s, string flag, string shape)
         {
             var parts = s.Split(':', 2, StringSplitOptions.TrimEntries);
             if (parts.Length != 2 || !int.TryParse(parts[0], out var act))
                 throw new ArgumentException($"{flag} wants {shape}, got '{s}'");
-            if (!ActCatalog.ActNumbers.Contains(act))
+            if (!ActCatalog.ActNumbers(rules).Contains(act))
                 throw new ArgumentException(
-                    $"there is no act {act}; use {string.Join(", ", ActCatalog.ActNumbers)}.");
+                    $"there is no act {act}; use {string.Join(", ", ActCatalog.ActNumbers(rules))}.");
             return (act, parts[1]);
+        }
+
+        /// <summary>
+        /// The branch a search predicts: <c>--branch main|beta</c> when given, otherwise the branch
+        /// Steam has installed. Read before anything else, because every name the other flags
+        /// look up (bosses, events, cards, relics) is that branch's.
+        ///
+        /// No silent default. The branch is a confounder like player count, so when neither the
+        /// flag nor an install says, this refuses rather than guessing.
+        /// </summary>
+        public static GameRules ResolveRules(string[] args)
+        {
+            int at = Array.IndexOf(args, "--branch");
+            if (at >= 0)
+            {
+                if (at + 1 >= args.Length) throw new ArgumentException("--branch needs a value: main or beta");
+                return GameRules.Parse(args[at + 1])
+                    ?? throw new ArgumentException($"--branch must be main or beta, got '{args[at + 1]}'");
+            }
+
+            var dir = Sts2.SeedFinder.Core.Install.GameInstall.Find();
+            if (Sts2.SeedFinder.Core.Install.GameInstall.Branch(dir) is { } installed)
+                return GameRules.For(installed);
+
+            throw new ArgumentException(
+                "could not tell which Steam branch to predict for. Pass --branch main or --branch beta.");
         }
 
         private static string Note(NeowRelic r) => r.Availability switch

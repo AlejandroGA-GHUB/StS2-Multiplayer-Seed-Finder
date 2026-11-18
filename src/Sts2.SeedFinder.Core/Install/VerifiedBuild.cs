@@ -3,8 +3,10 @@ using System.Text.Json;
 namespace Sts2.SeedFinder.Core.Install;
 
 /// <summary>
-/// The game build this checkout's data tables and algorithms were checked against, read from
-/// <c>verified-build.json</c> beside the executable.
+/// The game build this checkout's data tables and algorithms were checked against, one per Steam
+/// branch, read from <c>verified-build.main.json</c> and <c>verified-build.beta.json</c> beside
+/// the executable. Per branch because both are predicted at once and patched independently: a
+/// main update says nothing about whether beta is still current.
 ///
 /// It is a file rather than a constant so that a user who repairs a patch can record the fact
 /// without touching code, and so a fork can carry its own answer.
@@ -16,7 +18,9 @@ namespace Sts2.SeedFinder.Core.Install;
 /// </param>
 public sealed record VerifiedBuild(string Version, long? AssemblyHash, string? VerifiedOn)
 {
-    public const string FileName = "verified-build.json";
+    /// <summary>The record for one branch, e.g. <c>verified-build.beta.json</c>.</summary>
+    public static string FileNameFor(GameBranch branch) =>
+        $"verified-build.{GameRules.For(branch).Slug}.json";
 
     /// <summary>
     /// Where the committed copies live in a checkout, kept together rather than loose at the
@@ -37,21 +41,24 @@ public sealed record VerifiedBuild(string Version, long? AssemblyHash, string? V
     /// Fallback when the file is missing, so a broken checkout degrades to "assume the build we
     /// shipped against" rather than crashing on startup.
     ///
-    /// Keep this in step with <c>baselines/verified-build.json</c> when releasing. It is the only
+    /// Keep these in step with <c>baselines/verified-build.{main,beta}.json</c> when releasing. They are the only
     /// copy that cannot be updated by repair.bat, so if it falls behind, the users who see it are
     /// exactly the ones whose install is already broken enough to have lost the file.
     /// </summary>
-    public static readonly VerifiedBuild Fallback = new("v0.110.1", -959015736, "2026-07-31");
+    public static VerifiedBuild FallbackFor(GameBranch branch) => branch == GameBranch.Main
+        ? new("v0.111.1", 28247836, "2026-11-18")
+        : new("v0.113.0", 2138858832, "2026-11-12");
 
-    public static VerifiedBuild Load(string? directory = null)
+    public static VerifiedBuild Load(GameBranch branch, string? directory = null)
     {
-        var path = Path.Combine(directory ?? AppContext.BaseDirectory, FileName);
+        var fallback = FallbackFor(branch);
+        var path = Path.Combine(directory ?? AppContext.BaseDirectory, FileNameFor(branch));
         try
         {
             using var doc = JsonDocument.Parse(File.ReadAllText(path));
             var root = doc.RootElement;
             var version = root.TryGetProperty("version", out var v) ? v.GetString() : null;
-            if (string.IsNullOrWhiteSpace(version)) return Fallback;
+            if (string.IsNullOrWhiteSpace(version)) return fallback;
 
             long? hash = root.TryGetProperty("assemblyHash", out var h) && h.ValueKind == JsonValueKind.Number
                 ? h.GetInt64() : null;
@@ -60,13 +67,13 @@ public sealed record VerifiedBuild(string Version, long? AssemblyHash, string? V
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
         {
-            return Fallback;
+            return fallback;
         }
     }
 
-    public void Save(string? directory = null)
+    public void Save(GameBranch branch, string? directory = null)
     {
-        var path = Path.Combine(directory ?? AppContext.BaseDirectory, FileName);
+        var path = Path.Combine(directory ?? AppContext.BaseDirectory, FileNameFor(branch));
         var json = JsonSerializer.Serialize(new
         {
             version = Version,
@@ -110,6 +117,16 @@ public sealed record DriftReport(
     /// The hash decides. A version bump with matching logic is not worth alarming anyone about,
     /// and matching versions with different logic is exactly the case a version check misses.
     /// </summary>
+    /// <summary>
+    /// Compares an install against the verified build of the branch it is on. An install whose
+    /// branch cannot be told has nothing to be compared with, so it is reported as unknown.
+    /// </summary>
+    public static DriftReport For(GameInstall.Release release, string? directory = null) =>
+        release.Branch is { } branch
+            ? For(release, VerifiedBuild.Load(branch, directory))
+            : new DriftReport(Drift.Unknown, release.Version, "-", release.HasMods,
+                release.HasMods ? null : "Could not tell whether your game is on Steam's main or beta branch.");
+
     public static DriftReport For(GameInstall.Release release, VerifiedBuild verified)
     {
         if (release.Missing)

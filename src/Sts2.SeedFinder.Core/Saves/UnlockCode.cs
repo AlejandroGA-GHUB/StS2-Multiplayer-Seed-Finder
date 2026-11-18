@@ -53,10 +53,15 @@ public static class UnlockCode
             "NeowEpoch", "DarvEpoch", "OrobasEpoch", "Event1Epoch", "Event2Epoch", "Event3Epoch",
         };
 
-        foreach (var pool in RelicPoolData.EpochGates.Values)
-            foreach (var epoch in pool.Keys) names.Add(epoch);
-        foreach (var pool in CardPoolData.EpochGates.Values)
-            foreach (var epoch in pool.Keys) names.Add(epoch);
+        // Every branch's gates, so one code means the same thing whichever branch reads it. A
+        // branch without some epoch simply never asks about it.
+        foreach (var rules in GameRules.All)
+        {
+            foreach (var pool in rules.Relics.EpochGates.Values)
+                foreach (var epoch in pool.Keys) names.Add(epoch);
+            foreach (var pool in rules.Cards.EpochGates.Values)
+                foreach (var epoch in pool.Keys) names.Add(epoch);
+        }
         if (withCharacters)
             foreach (var epoch in UnlockState.CharacterEpochs) names.Add(epoch);
 
