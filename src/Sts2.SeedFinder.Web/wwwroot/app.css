@@ -289,6 +289,16 @@ input[type=number]::-webkit-inner-spin-button { appearance: none; -webkit-appear
 }
 .seg button[aria-pressed=true] { background: var(--accent-dim); border-color: var(--accent); color: #fff; }
 
+/* Main or beta, the full width of the column above the Lobby. Each button carries its build
+   under the name, so which game a search is for is never a guess. */
+.branch-pick { flex-wrap: nowrap; margin: 0 0 14px; }
+.branch-pick button {
+  display: flex; flex-direction: column; align-items: center; gap: 0;
+  padding: 4px 0; font-weight: 600; line-height: 1.25;
+}
+.branch-pick .branch-ver { font-size: 11px; font-weight: 400; color: var(--text-2); }
+.branch-pick button[aria-pressed=true] .branch-ver { color: var(--text-0); }
+
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); }
 
 /* Relic selector button, shows current pick as icon + name */

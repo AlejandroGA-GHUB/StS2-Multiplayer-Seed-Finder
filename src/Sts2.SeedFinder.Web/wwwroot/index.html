@@ -29,6 +29,10 @@
 <div class="layout">
   <form class="criteria" id="form" autocomplete="off">
 
+    <!-- Which Steam branch to predict for. Above the Lobby because every panel depends on it: the
+         two branches run different builds, and the beta has a character and pools main lacks. -->
+    <div class="seg branch-pick" id="branch" role="group" aria-label="Game branch"></div>
+
     <fieldset>
       <legend>Lobby</legend>
       <div class="row">
