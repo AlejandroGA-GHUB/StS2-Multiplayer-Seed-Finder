@@ -1,12 +1,14 @@
-v2.0.1
+v2.1.0
 
-Release Date: 11/12/2026
+Release Date: 11/18/2026
 
-v0.113.0 beta steam release
+v0.111.1 main and v0.113.0 beta steam releases
 
-# FIXES
+# CHANGELOG
 
-1. Event searches and results now skip the first event in each act's list. Every act opens on
-its Ancient, and the game counts that as the act's first event, so the event listed first could
-never actually appear. A seed found for an event in the first few now really offers it at one of
-your first event rooms. This affected every earlier version, not only v2.0.0.
+1. Both Steam branches are now supported in one download. Pick Main or Beta at the top of the
+left panel, and every search, seed breakdown and act map is predicted for that branch's game.
+The app starts on whichever branch Steam has installed, switching is instant, and searches run
+just as fast on either. The Fool is beta only, so switching to main drops it from your lobby
+and says so. Presets remember which branch they were saved on, and on the command line,
+--branch main or --branch beta picks one.
