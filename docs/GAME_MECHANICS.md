@@ -26,6 +26,7 @@ need rather than reading through.
 - [Seeds](#seeds)
 - [RNG](#rng)
 - [The multiplayer key](#the-multiplayer-key)
+- [Two branches at once](#two-branches-at-once)
 - [The Neow chain (v1's core — all verified against the game)](#the-neow-chain-v1s-core-all-verified-against-the-game)
 - [Card rewards, fights 1 and 2 — IMPLEMENTED, oracle-verified AND confirmed in play](#card-rewards-fights-1-and-2-implemented-oracle-verified-and-confirmed-in-play)
 - [Acts 2/3 — engine written, verified via save files, wired to the search](#acts-23-engine-written-verified-via-save-files-wired-to-the-search)
@@ -189,7 +190,9 @@ not cosmetic. Only two names in our data ever hit the acronym case (`ExpectAFigh
   `NextUnsignedLong` off the stream it is given, seeds a fresh `Rng` with it, and does its
   descending Fisher-Yates on that. So a shuffle of any length, 0 and 1 included, moves its parent
   exactly one draw; before v0.113 it was length - 1. `StableShuffle` is a sort and then the same.
-  Ported once, as `Rng.UnstableShuffle`, and everything that shuffles goes through it.
+  Both forms are ported (`Rng.UnstableShuffle`, `Rng.InPlaceShuffle`) and everything that
+  shuffles goes through `GameRules.Shuffle`, which picks the branch's. See
+  [Two branches at once](#two-branches-at-once).
 
 ### The multiplayer key
 `Player.cs:330` — a player's whole `PlayerRngSet` is seeded with the run seed plus their lobby
@@ -199,6 +202,47 @@ playerSeed = StringHelper.GetDeterministicHashCode(seedString) + slotIndex
 ```
 `GetPlayerSlotIndex` is `Players.IndexOf(player)` — plain lobby order. So P1 uses `hash(S)+0`, P2 `hash(S)+1`.
 Also `new Rng(Player, ModelId, mixin)` = `runSeed + slotIndex + hash(modelId) + mixin`.
+
+### Two branches at once
+
+Steam ships main and beta as different builds at the same time (2026-11: main v0.111.1, beta
+v0.113.0), and one seed generates differently on each. Everything that differs is one
+`GameRules` instance per branch (`Core/GameRules.cs`), carried on `NeowContext.Rules` so every
+search, inspect and map names its branch. Nothing reads a global table any more.
+
+| What | Main (v0.111) | Beta (v0.113) | Where |
+|---|---|---|---|
+| Shuffle cost to its stream | in place, length - 1 draws | one draw, swaps on a sub-stream | `GameRules.Shuffle`, `ShuffleDraws` |
+| Chest award phase | draws nothing when uncontested | always one more `TreasureRoomRelics` shuffle | `ChestRelics`, `ChestAwardShuffles` |
+| Neow's Bones shuffle | player's `Rewards`, in place (moves fight rewards) | player's `NonCombatGeneration` | `NeowRelicPayload.BonesRelics` |
+| Neow's Bones curse | run's shared `Niche` stream, one draw | `NonCombatGeneration`, after the dealt relics' draws | `NeowRelicPayload.BonesCurse` |
+| Map: lowest rest-site row | 6 | 5 (elites stay 6) | `ActMap`, `NewMapRules` |
+| Map: rejected room type | queue rotates | queue keeps its order | `ActMap.NextValidPointType` |
+| Map: path repair | counts every point, no Unknown fallback | counts modifiable points, falls back to Unknown | `MapPathPruning` |
+| Characters | five | six (the Fool) | generated tables |
+| Colourless pool | 65 | 66 (My Shinies) | generated tables |
+| Glory's event order | ...RoundTeaParty, Trial, TinkerTime | its own order | `ActData.Main/Beta` |
+
+The five shared characters' card and relic pools are identical on both.
+
+**Main's Bones curse is a shared draw.** `Niche` is one run-level stream, so the curse is the
+first `Niche` draw only if nobody at the table drew from it first: another player's Bones curse,
+or a pick like New Leaf. `BonesCurse` therefore checks the whole table's offers
+(`CurseIsCertainOnNiche`) and returns null rather than guess, and `SeedSearcher.Validate` refuses
+a search whose other criteria would make it uncertain (`MovesCurse`). The GPU checks only the
+draw itself and over-accepts; the CPU re-checks every candidate.
+
+**Which branch is installed** comes from Steam: `steamapps/appmanifest_2868840.acf` records
+`BetaKey` under `MountedConfig`, `public` on main and `public-beta` on the beta
+(`GameInstall.Branch`). Without a manifest, the version decides by major and minor.
+
+**What follows from one install.** The Oracle, `--refresh`, `--doctor`, `--snapshot` and
+`--accept` can only read the game that is installed, so they work on that branch's tables and
+baselines and never the other's. `--gpu-verify` needs no game and checks both. `--verify-history`
+maps each run's build to a branch (v0.109 and v0.111 runs are main, v0.113 runs are beta).
+
+**When main catches up**, it is a flag flipped on `GameRules.Main` and a `--refresh` from main,
+not a port. A beta that changes one more seam adds one more flag.
 
 ### The Neow chain (v1's core — all verified against the game)
 ```

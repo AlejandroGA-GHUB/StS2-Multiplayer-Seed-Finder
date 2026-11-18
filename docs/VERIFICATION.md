@@ -11,7 +11,13 @@ dotnet run -c Release --project src\Sts2.SeedFinder.Cli -- --gpu-verify # kernel
 ```
 
 ## The four harnesses cover different failure modes
-None replaces the others, and knowing which to reach for saves time:
+None replaces the others, and knowing which to reach for saves time.
+
+**Each covers a different set of Steam branches.** The Oracle and `--verify` need the game, so
+they check only the branch Steam has installed (the Oracle reads it from Steam's manifest;
+`--branch` forces one). `--gpu-verify` needs no game and runs every check on both branches.
+`--verify-history` takes each run's branch from the build it was played on, so one history covers
+both. To check the other branch with the Oracle, switch Steam and run it again.
 
 - **Oracle** — proves each *function* matches. Runs our code and the game's compiled code on
   the same inputs and asserts identical output, headless, no run needed. This is the only

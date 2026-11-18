@@ -14,15 +14,14 @@ solo player a genuine reason to utilize the tool outside of the multiplayer supp
 > Check out their website here for a great single player seeds alternative -> ([SearchTheSpire](https://searchthespire.app/)) 
 
 
-> Updated At **Slay the Spire 2 v0.110.1**. Predictions are version-specific, see
-> [After a game patch](#after-a-game-patch). If a new beta branch update can't be fixed via repair.bat due to needing a direct code change,
-> I or anyone submitting a PR/Maintaining will try to have it updated ASAP.
+> Updated at **Slay the Spire 2 v0.111.1 (main) and v0.113.0 (beta)**. Predictions are
+> version-specific, see [After a game patch](#after-a-game-patch). If a branch update can't be
+> fixed via repair.bat due to needing a direct code change, I or anyone submitting a
+> PR/Maintaining will try to have it updated ASAP.
 
-> **Steam beta branch only, for now.** The main branch is still on v0.107.1, which derives its
-> seeds differently, so this will not predict runs there until main catches up with the beta branch. When this does occur, I plan to actually support both
-> main and beta branch regardless of core logic changes that cant be auto repaired via repait.bat, as the current main branch seed space is far too small
-> for multiplayer and not worth handling its own release for at the moment. See
-> [Which Steam branch](#which-steam-branch) for why, and what happens next.
+> **Both Steam branches, one download.** Pick **Main** or **Beta** at the top of the left panel
+> and every search, inspect and map is predicted for that branch's game. See
+> [Which Steam branch](#which-steam-branch).
 
 > **Something wrong?** Use **Report a problem** in the app's header. It gathers the things a
 > report needs and nobody remembers to include (tool and game version, drift, mods, the
@@ -440,22 +439,18 @@ has played for a while.
 
 ## Which Steam branch
 
-**Beta only, for now.** Main is still on v0.107.1, where the game hashes a seed to a 32-bit
-number instead of a 64-bit one. That is the first step of generation, so every draw after it
-lands somewhere else. It sits below the data tables, which is why `repair.bat` cannot fix it and
-refuses rather than writing tables that would still be wrong.
+**Both.** Steam runs two builds side by side, main (v0.111.1) and beta (v0.113.0), and one seed
+plays differently on each: v0.113 changed how a shuffle draws, what a treasure chest costs, where
+Neow's Bones draws from, and three map rules. The Fool exists only on beta. So the branch is an
+input like the player count, picked with the two buttons above the Lobby.
 
-Main is also a poorer target on its own merits: a 32-bit hash means only about **4.29 billion
-distinct runs exist**. Fine for singleplayer, thin for co-op, where every extra player multiplies
-the odds against you. The three-player card search described above is about 1 in 10 billion, so
-on v0.107.1 it has no answer at all rather than a slow one.
+The app starts on whichever branch Steam has installed, read from Steam's own record of the
+install. Switching costs nothing: each branch's tables are built into the app, and a search on
+either runs exactly as fast. Anything the new branch cannot offer, such as the Fool on main, is
+dropped from the criteria and the status line says so. Presets remember their branch.
 
-Steam main will catch up, and when it does one build serves both. After that the intent is to
-keep a release per game build, so both branches stay supported even through future RNG changes.
-The pieces that differ are already small and known.
-
-If you are on main today, switching Steam to the beta branch is the fix. The app tells you when
-your game and this build disagree.
+On the command line, add `--branch main` or `--branch beta`; without it, the installed branch is
+used.
 
 ---
 
@@ -467,13 +462,14 @@ a stale copy looks perfectly healthy.
 
 If your game's logic differs from the build this checkout was verified against, a banner appears above the results.
 
-**A patch that only moves content is what `repair.bat` is for.** It does not care which Steam
-branch you are on, only whether the build in front of it matches the build the data tables were
-read from. If your game is ahead of the recorded one, `repair.bat` reads the tables back out of
-your own install and brings this copy into line with it.
+**A patch that only moves content is what `repair.bat` is for.** It repairs the branch Steam has
+installed, and only that one: each branch keeps its own tables and its own record of the build it
+was verified on. If your game is ahead of the recorded one, `repair.bat` reads the tables back out
+of your own install and brings this copy into line with it. To repair the other branch, switch
+branches in Steam and run it again.
 
-**What it cannot fix is a change to the game's own RNG plumbing**, and that is exactly what
-separates the two Steam branches today. See below.
+**What it cannot fix is a change to the game's own RNG plumbing**, such as the v0.113 shuffle
+change. That needs a code edit, see [docs/PATCH_RECOVERY.md](docs/PATCH_RECOVERY.md).
 
 **To fix it, double-click `repair.bat`.** It checks by layer, offers to regenerate what can be
 regenerated, rebuilds, verifies against runs you have already played, and records the result.
@@ -525,8 +521,8 @@ the LLM is meant to utilize.
 | `repair.bat` | Checks and fixes after a game update |
 | `cli.bat` | Opens a command line here with `sts2seed` ready to use |
 | `sts2seed.bat` | Lets you type `sts2seed <flags>` in a terminal you already have open |
-| `baselines/verified-build.json` | The game build this checkout agrees with. `--accept` writes it |
-| `baselines/method-snapshots.json` | Recorded shape of every game method we mirror, for detecting drift |
+| `baselines/verified-build.{main,beta}.json` | The game build this checkout agrees with, per Steam branch. `--accept` writes the installed branch's |
+| `baselines/method-snapshots.{main,beta}.json` | Recorded shape of every game method we mirror, per branch, for detecting drift |
 | `docs/PATCH_RECOVERY.md` | What to do when the game updates |
 
 ## Building on this

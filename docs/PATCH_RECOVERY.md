@@ -6,6 +6,18 @@ correctly from your install, so a stale copy looks perfectly healthy.
 
 This is the runbook. You do not need to have read the source.
 
+**Main and beta are repaired separately.** The app predicts both Steam branches, and each keeps its
+own data tables (`*.Main.cs`, `*.Beta.cs`) and its own baselines (`verified-build.main.json`,
+`method-snapshots.beta.json`, and so on). Every step here reads which branch Steam has installed
+from its app manifest and touches only that branch's files. So a patch to the branch you play is
+repaired from that branch; to repair the other one, switch branches in Steam (Properties, Betas)
+and run `repair.bat` again. If a copied install has no Steam manifest, pass `--branch main` or
+`--branch beta` to `--refresh`.
+
+A patch that changes draw ORDER on one branch only, as v0.113 did, is not a table refresh. It is
+a new flag on `GameRules` (`Core/GameRules.cs`) that the code consults where the two differ, so
+each branch keeps generating its own way.
+
 ---
 
 ## The short version
@@ -234,6 +246,6 @@ That is the honest boundary: most patches are one command, and the rest are one 
 
 ## If you fixed something
 
-`baselines/verified-build.json` and `baselines/method-snapshots.json` are committed files. If you repaired a patch
-and got a clean `repair.bat`, those two plus whatever you edited are the change worth sharing,
+`baselines/verified-build.<branch>.json` and `baselines/method-snapshots.<branch>.json` are committed files. If you
+repaired a patch and got a clean `repair.bat`, those two plus whatever you edited are the change worth sharing,
 open a pull request if the new patch is not already released on my end.

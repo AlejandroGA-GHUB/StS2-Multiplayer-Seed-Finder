@@ -22,6 +22,15 @@ Ported so far, all fused into one pass (`SeedFilter`) and ordered cheapest-first
 Star, Draft), **all five Neow card payloads**, the **Neow relic payloads** (capsules and Neow's Bones) and
 **run generation** for bosses, events, Ancient identity and shop relics.
 
+**Both Steam branches run on the same kernels.** What differs between them reaches a kernel as
+int flags on its params struct, set from `criteria.Rules`: `OneDrawShuffle` (Neow, run, card and
+relic-payload stages: `GpuRandom.FollowShuffle`, `BurnShuffle` and `SwapStream` take it) and
+`BonesOnNonCombat` (card and relic-payload stages: which stream Neow's Bones shuffles on, and
+where its curse comes from). On main the curse probe is the one `Niche` draw, which over-accepts
+because whether it is still first depends on the whole table; `--gpu-verify` counts those as
+known over-accepts. The pools are uploaded per branch like any other input. `--gpu-verify` runs
+every check once per branch, so a kernel that ignores a flag passes one and fails the other.
+
 **The relic payloads are their own small stage** (`RelicPayloadFilter`), between Neow and the
 cards. Nothing is materialised: a capsule rolls its rarities on Rewards, burns UpFront to that
 player's deque (`RunGenerator.PlayerDeques` gives `DrawsBefore`, as `ShopDeques` does for shops)
