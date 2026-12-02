@@ -1,5 +1,5 @@
 {
-  "gameVersion": "v0.113.0",
+  "gameVersion": "v0.114.0",
   "decompilerVersion": "10.1.1.8388",
   "methods": {
     "MegaCrit.Sts2.Core.Random.MegaRandom.NextULong": {
@@ -124,12 +124,12 @@
     },
     "MegaCrit.Sts2.Core.Multiplayer.Game.TreasureRoomRelicSynchronizer.BeginRelicPicking": {
       "key": "MegaCrit.Sts2.Core.Multiplayer.Game.TreasureRoomRelicSynchronizer.BeginRelicPicking",
-      "hash": "A6006FF39459C5B1",
-      "lines": 71
+      "hash": "4548D56D290346F8",
+      "lines": 56
     },
     "MegaCrit.Sts2.Core.Multiplayer.Game.TreasureRoomRelicSynchronizer.AwardRelics": {
       "key": "MegaCrit.Sts2.Core.Multiplayer.Game.TreasureRoomRelicSynchronizer.AwardRelics",
-      "hash": "4048DD6882FB9CF4",
+      "hash": "5D12B8B7C4393D93",
       "lines": 95
     },
     "MegaCrit.Sts2.Core.Map.StandardActMap.GetNextValidPointType": {

@@ -47,7 +47,7 @@ public sealed record VerifiedBuild(string Version, long? AssemblyHash, string? V
     /// </summary>
     public static VerifiedBuild FallbackFor(GameBranch branch) => branch == GameBranch.Main
         ? new("v0.111.1", 28247836, "2026-11-18")
-        : new("v0.113.0", 2138858832, "2026-11-12");
+        : new("v0.114.0", -1918903744, "2026-12-01");
 
     public static VerifiedBuild Load(GameBranch branch, string? directory = null)
     {
