@@ -206,7 +206,7 @@ Also `new Rng(Player, ModelId, mixin)` = `runSeed + slotIndex + hash(modelId) + 
 ### Two branches at once
 
 Steam ships main and beta as different builds at the same time (2026-11: main v0.111.1, beta
-v0.113.0), and one seed generates differently on each. Everything that differs is one
+v0.113.0, since 2026-12 v0.114.0), and one seed generates differently on each. Everything that differs is one
 `GameRules` instance per branch (`Core/GameRules.cs`), carried on `NeowContext.Rules` so every
 search, inspect and map names its branch. Nothing reads a global table any more.
 
@@ -824,6 +824,24 @@ at floor 6 and so needed `extraPicksBefore: 1`:
 Every deviation is accounted for by a recorded relic acquisition. With `extraPicksBefore: 0` the
 model instead predicts Lasting Candy and Ripple Basin for "act 1" — which is precisely what that
 floor-6 `?` chest handed out, so the shift is confirmed from both directions.
+
+**v0.114 adds three exceptions to `BeginRelicPicking`.** None changes a Standard run's draw order
+unless its condition holds, so the port is unchanged, but each is a case where a prediction is off:
+
+- **Silver Crucible (solo only, a Neow curse-branch relic).** `Hook.ShouldGenerateTreasure` asks every
+  hook listener, and Silver Crucible answers false for its owner until `TreasureRoomsEntered > 1`.
+  `AfterRoomEntered` counts the room BEFORE `BeginRelicPicking` runs, so the owner's FIRST chest
+  rolls no rarity and pulls nothing; with no relics on the table there is no award phase and no
+  award shuffle either (`CompleteWithNoRelics`). The Act 2 chest then gets what we predict for Act
+  1, and so on. **Not modelled**: a chest search cannot know Neow's pick. The same hook also skips
+  the chest's gold, a `Rewards` draw, but that lands after fights 1 to 3.
+- **Gorget, a tutorial rule.** `TryGetRelicForTutorial` forces Gorget on a solo player's first
+  treasure chest of their first run ever (`NumberOfRuns == 0`). It still rolls the rarity first, so
+  the stream does not move, only that relic.
+- **Blitz** sets two rounds and rolls a second relic per player. Blitz is not predicted at all.
+
+Whether Silver Crucible behaved this way before v0.114 is unknown: the v0.113 decompile was not
+kept, and the method snapshot holds only a hash.
 
 ### Act maps — IMPLEMENTED and verified node-for-node against a run save
 `Core/Map/`. Added 2026-09-04. Ported from `StandardActMap`, `MapPathPruning`, `MapPostProcessing`,
