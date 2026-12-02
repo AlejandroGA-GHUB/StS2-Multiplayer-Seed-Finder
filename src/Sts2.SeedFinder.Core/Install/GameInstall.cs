@@ -50,7 +50,7 @@ public static partial class GameInstall
     /// same version number, which a version comparison would wave through.
     /// </param>
     /// <param name="HasMods">
-    /// Whether a mods folder is present. Mods append to the content pools through
+    /// Whether the mods folder has anything in it. Mods append to the content pools through
     /// <c>ModHelper.ConcatModelsFromMods</c>, which changes pool SIZES, which changes how many
     /// draws each shuffle costs, which moves every draw after it. The result looks exactly like
     /// a port bug, so it is worth naming rather than debugging.
@@ -90,7 +90,13 @@ public static partial class GameInstall
         }
 
         bool mods = false;
-        try { mods = Directory.Exists(Path.Combine(installDir, "mods")); }
+        // An empty folder is left behind when the last mod is removed, and it loads nothing.
+        try
+        {
+            var dir = Path.Combine(installDir, "mods");
+            mods = Directory.Exists(dir)
+                && Directory.EnumerateFileSystemEntries(dir, "*", SearchOption.AllDirectories).Any();
+        }
         catch { /* unreadable is not modded */ }
 
         return new Release(version, hash, mods) { Branch = Branch(installDir, version) };
