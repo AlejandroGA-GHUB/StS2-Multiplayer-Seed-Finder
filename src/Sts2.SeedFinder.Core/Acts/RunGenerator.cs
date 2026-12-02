@@ -25,7 +25,11 @@ public sealed record UnlockState
     /// every solo prediction without a real profile force its first candidate on every seed.
     /// </summary>
     public IReadOnlySet<string> DiscoveredActs { get; init; } =
-        new HashSet<string>(ActData.All.Select(a => a.Name), StringComparer.OrdinalIgnoreCase);
+        new HashSet<string>(EveryActName, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Every act any branch has, which is what "every act discovered" has to cover.</summary>
+    private static readonly string[] EveryActName =
+        GameRules.All.SelectMany(r => r.Acts.All).Select(a => a.Name).Distinct().ToArray();
 
     /// <summary>
     /// Every epoch the profile reports revealed, as slugified ids. Null means "not known",
@@ -38,27 +42,19 @@ public sealed record UnlockState
     /// <summary>
     /// The epochs that unlock each character after the Ironclad. The game's
     /// <c>UnlockState.Characters</c> starts from every character and drops each one whose first
-    /// epoch is not revealed, so these five ARE the character unlocks. Hand-kept, like
-    /// <see cref="RunGenerator.DefaultActs"/>: <c>sts2seed --refresh</c> does not read that
-    /// getter, so a patch adding a character has to be checked against this list by hand.
+    /// epoch is not revealed, so these ARE the character unlocks. Every branch's, since an unlock
+    /// code carries them all; a branch's own list is <see cref="GameRules.CharacterEpochs"/>.
     /// </summary>
     public static readonly IReadOnlyList<string> CharacterEpochs =
-        ["Silent1Epoch", "Regent1Epoch", "Necrobinder1Epoch", "Defect1Epoch", "Fool1Epoch"];
+        GameRules.All.SelectMany(r => r.CharacterEpochs).Distinct().ToArray();
 
     /// <summary>
-    /// Whether this player has every character unlocked, which is what Kaleidoscope's
-    /// <c>IsAllowedAtNeow</c> asks of the player Neow is talking to. Per player, not per run:
-    /// Neow checks the offer's owner, so one lobby can offer it to some players and not others.
+    /// Whether this player has every one of <paramref name="rules"/>' characters unlocked, which
+    /// is what Kaleidoscope's <c>IsAllowedAtNeow</c> asks of the player Neow is talking to. Per
+    /// player, not per run: Neow checks the offer's owner, so one lobby can offer it to some
+    /// players and not others. Per branch too: main has no Fool to be missing.
     /// </summary>
-    public bool AllCharactersUnlocked
-    {
-        get
-        {
-            foreach (var epoch in CharacterEpochs)
-                if (!IsEpochRevealed(epoch)) return false;
-            return true;
-        }
-    }
+    public bool AllCharactersUnlocked(GameRules rules) => rules.AllCharactersUnlocked(this);
 
     public bool IsEpochRevealed(string epoch) => epoch switch
     {
@@ -245,15 +241,16 @@ public static class RunGenerator
     /// ActModel.GetRandomList. In multiplayer the "force undiscovered acts first" branch is
     /// skipped, so act order is a pure RNG roll over unlocked candidates.
     /// </summary>
-    public static ActDefinition[] SelectActs(ulong runSeed, UnlockState unlocks, bool isMultiplayer)
+    public static ActDefinition[] SelectActs(GameRules rules, ulong runSeed, UnlockState unlocks, bool isMultiplayer)
     {
         var rng = new Rng(runSeed, "act_selection");
-        var chosen = new ActDefinition[ActData.ByIndex.Length];
+        var byIndex = rules.Acts.ByIndex;
+        var chosen = new ActDefinition[byIndex.Length];
 
-        for (int i = 0; i < ActData.ByIndex.Length; i++)
+        for (int i = 0; i < byIndex.Length; i++)
         {
-            var candidates = ActData.ByIndex[i];
-            int forced = ForcedCandidate(i, unlocks, isMultiplayer);
+            var candidates = byIndex[i];
+            int forced = ForcedCandidate(rules, i, unlocks, isMultiplayer);
             chosen[i] = forced >= 0 ? candidates[forced] : candidates[rng.NextInt(0, candidates.Length)];
         }
         return chosen;
@@ -272,14 +269,14 @@ public static class RunGenerator
     /// take it as a host table rather than branching per seed, and it is the reason this is one
     /// function both of them call: a second copy of the rule would be free to drift.
     /// </summary>
-    public static int ForcedCandidate(int actIndex, UnlockState unlocks, bool isMultiplayer)
+    public static int ForcedCandidate(GameRules rules, int actIndex, UnlockState unlocks, bool isMultiplayer)
     {
         if (isMultiplayer) return -1;
 
         // ActModel.GetRandomList: an act is forced only when it is NOT a default act and has not
         // been discovered. A default act is never forced, however new the profile. Getting that
         // wrong is invisible on any seed whose roll happens to land on the default anyway.
-        var candidates = ActData.ByIndex[actIndex];
+        var candidates = rules.Acts.ByIndex[actIndex];
         for (int j = 0; j < candidates.Length; j++)
         {
             var name = candidates[j].Name;
@@ -314,6 +311,7 @@ public static class RunGenerator
     /// all on one UpFront stream.
     /// </summary>
     public static GeneratedRun GenerateRun(
+        GameRules rules,
         ulong runSeed,
         UnlockState unlocks,
         bool isMultiplayer,
@@ -325,7 +323,7 @@ public static class RunGenerator
         bool withChestRelics = false,
         int extraChestPicksBefore = 0)
     {
-        acts ??= SelectActs(runSeed, unlocks, isMultiplayer);
+        acts ??= SelectActs(rules, runSeed, unlocks, isMultiplayer);
         var rng = new Rng(runSeed, GameHash.SnakeCase("UpFront"));
 
         // RunManager.InitializeNewRun runs BEFORE GenerateRooms and shuffles relic grab bags
@@ -334,17 +332,17 @@ public static class RunGenerator
         // Common/Uncommon/Rare for chests); the rest we merely burn, since a shuffle costs the
         // same draws either way and nothing downstream reads the contents.
         var (shopRelics, sharedDeques) =
-            PopulateRelicGrabBags(rng, characters, unlocks, playerUnlocks, withShopRelics, withChestRelics);
+            PopulateRelicGrabBags(rules, rng, characters, unlocks, playerUnlocks, withShopRelics, withChestRelics);
 
         // Shared Ancients (Darv) are shuffled, then a prefix is handed to each act after the first.
         // One array, shuffled once, then handed out as windows over itself. The Take/Skip/ToList
         // version rebuilt two lists per act to express "the next `take`, then the rest"; an
         // offset says the same thing and the draws are identical, since `take` is still rolled
         // against how many remain.
-        var shared = ActData.SharedAncients
-            .Where(_ => unlocks.IsEpochRevealed(ActData.SharedAncientEpoch))
+        var shared = rules.Acts.SharedAncients
+            .Where(_ => unlocks.IsEpochRevealed(rules.Acts.SharedAncientEpoch))
             .ToArray();
-        rng.UnstableShuffle<string>(shared);
+        rules.Shuffle<string>(rng, shared);
 
         var sharedSubsets = new ArraySegment<string>[acts.Length];
         for (int i = 0; i < acts.Length; i++) sharedSubsets[i] = ArraySegment<string>.Empty;
@@ -359,7 +357,7 @@ public static class RunGenerator
 
         var generated = new List<GeneratedAct>(acts.Length);
         for (int i = 0; i < acts.Length; i++)
-            generated.Add(GenerateAct(acts[i], rng, unlocks, isMultiplayer, sharedSubsets[i]));
+            generated.Add(GenerateAct(rules, acts[i], rng, unlocks, isMultiplayer, sharedSubsets[i]));
 
         // A10+ gives the FINAL act a second boss, drawn from that act's bosses minus the one
         // already picked (RunManager.cs:731). It is the last thing generation does, after that
@@ -377,7 +375,7 @@ public static class RunGenerator
         // and costs nothing when not asked for.
         var chests = sharedDeques is null
             ? null
-            : ChestRelics.Generate(runSeed, characters.Count, sharedDeques,
+            : ChestRelics.Generate(rules, runSeed, characters.Count, sharedDeques,
                                    generated.Count, extraChestPicksBefore);
 
         return new GeneratedRun(generated, rng.Counter, shopRelics, chests);
@@ -415,7 +413,7 @@ public static class RunGenerator
 
     /// <summary>ActModel.GenerateRooms — the per-act draw sequence, in order.</summary>
     private static GeneratedAct GenerateAct(
-        ActDefinition act, Rng rng, UnlockState unlocks, bool isMultiplayer,
+        GameRules rules, ActDefinition act, Rng rng, UnlockState unlocks, bool isMultiplayer,
         IReadOnlyList<string> sharedAncients)
     {
         // 1. Events: the act's own plus shared, minus epoch-locked, then shuffled.
@@ -424,7 +422,7 @@ public static class RunGenerator
         //    act; the copy here exists because the shuffle scrambles it and the result is handed
         //    out in GeneratedAct.
         var events = new List<string>(act.EventsFor(unlocks));
-        rng.UnstableShuffle(events);
+        rules.Shuffle(rng, events);
 
         // 2. Weak, then regular encounters — both accumulate into the same list, so the
         //    tag-repeat check for the first regular draw sees the last weak encounter.
@@ -525,13 +523,13 @@ public static class RunGenerator
     private static (IReadOnlyList<IReadOnlyList<PoolRelic>>? Shop,
                     IReadOnlyDictionary<string, IReadOnlyList<PoolRelic>>? Shared)
         PopulateRelicGrabBags(
-            Rng rng, IReadOnlyList<Character> characters, UnlockState unlocks,
+            GameRules rules, Rng rng, IReadOnlyList<Character> characters, UnlockState unlocks,
             IReadOnlyList<UnlockState>? playerUnlocks, bool withShopRelics, bool withChestRelics)
     {
         // Everything except the shuffling is the same for every seed in a search, so it is built
         // once and reused. What remains here is exactly the RNG consumption and the copies that
         // the shuffles have to own.
-        var plan = PlanFor(characters, unlocks, playerUnlocks, withShopRelics, withChestRelics);
+        var plan = PlanFor(rules, characters, unlocks, playerUnlocks, withShopRelics, withChestRelics);
 
         // Shared bag: populated through the overload that skips the rarity filter, so it holds
         // every rarity and its deques are shuffled in first-seen order like any other bag.
@@ -544,12 +542,12 @@ public static class RunGenerator
             if (source is not null)
             {
                 var deque = new List<PoolRelic>(source);
-                rng.UnstableShuffle(deque);
+                rules.Shuffle(rng, deque);
                 sharedDeques![plan.Shared[i].Rarity] = deque;   // chests pull from the FRONT, so no reverse
             }
             else
             {
-                rng.BurnShuffle();
+                rules.BurnShuffle(rng, plan.Shared[i].Count);
             }
         }
 
@@ -564,13 +562,13 @@ public static class RunGenerator
                 if (source is not null)
                 {
                     var deque = new List<PoolRelic>(source);
-                    rng.UnstableShuffle(deque);
+                    rules.Shuffle(rng, deque);
                     deque.Reverse();   // shops pull from the BACK, one per visit
                     result!.Add(deque);
                 }
                 else
                 {
-                    rng.BurnShuffle();
+                    rules.BurnShuffle(rng, bag.Layout[i].Count);
                 }
             }
         }
@@ -580,9 +578,10 @@ public static class RunGenerator
     /// <summary>
     /// How many UpFront draws the relic-bag shuffles take, before act generation starts.
     ///
-    /// A shuffle costs exactly one draw whatever its length (v0.113; n-1 before that), so the
-    /// whole of <see cref="PopulateRelicGrabBags"/> collapses to one draw per deque for anything
-    /// that only needs to arrive at the right stream position. Materialising or burning a deque changes
+    /// A shuffle costs a fixed number of draws whatever it produces (one on beta, n-1 on main, see
+    /// <see cref="GameRules.ShuffleDraws"/>), so the whole of <see cref="PopulateRelicGrabBags"/>
+    /// collapses to a single number for anything that only needs to arrive at the right stream
+    /// position. Materialising or burning a deque changes
     /// nothing here, which is why the flags are not parameters.
     ///
     /// Exists for the accelerator, which cannot walk the bags: it has no dictionaries, no pool
@@ -592,13 +591,15 @@ public static class RunGenerator
     /// plausible run that is wrong in every act.
     /// </summary>
     public static int RelicBagDraws(
-        IReadOnlyList<Character> characters, UnlockState unlocks,
+        GameRules rules, IReadOnlyList<Character> characters, UnlockState unlocks,
         IReadOnlyList<UnlockState>? playerUnlocks = null)
     {
-        var plan = PlanFor(characters, unlocks, playerUnlocks, withShop: false, withChest: false);
+        var plan = PlanFor(rules, characters, unlocks, playerUnlocks, withShop: false, withChest: false);
 
-        int draws = plan.Shared.Length;
-        foreach (var bag in plan.Players) draws += bag.Layout.Length;
+        int draws = 0;
+        foreach (var (_, count) in plan.Shared) draws += rules.ShuffleDraws(count);
+        foreach (var bag in plan.Players)
+            foreach (var (_, count) in bag.Layout) draws += rules.ShuffleDraws(count);
         return draws;
     }
 
@@ -606,8 +607,8 @@ public static class RunGenerator
     /// One of a player's relic deques, located within the UpFront stream.
     /// </summary>
     /// <param name="DrawsBefore">
-    /// Draws taken by every shuffle ahead of this one, one per deque. Its own shuffle is then the
-    /// next draw, which seeds the stream its swaps run on.
+    /// Draws taken by every shuffle ahead of this one. Its own shuffle then follows: on beta one
+    /// draw seeding the stream its swaps run on, on main <c>Relics.Count - 1</c> swaps drawn here.
     /// </param>
     /// <param name="Relics">The deque's contents in POOL order, before shuffling.</param>
     public sealed record ShopDeque(int DrawsBefore, IReadOnlyList<PoolRelic> Relics);
@@ -624,9 +625,9 @@ public static class RunGenerator
     /// but is the honest answer rather than an empty deque that reads as "shuffled to nothing".
     /// </summary>
     public static ShopDeque?[] ShopDeques(
-        IReadOnlyList<Character> characters, UnlockState unlocks,
+        GameRules rules, IReadOnlyList<Character> characters, UnlockState unlocks,
         IReadOnlyList<UnlockState>? playerUnlocks = null) =>
-        PlayerDeques(characters, unlocks, playerUnlocks, "Shop");
+        PlayerDeques(rules, characters, unlocks, playerUnlocks, "Shop");
 
     /// <summary>
     /// Where each player's deque of one rarity sits in the UpFront stream, and what goes into
@@ -634,13 +635,14 @@ public static class RunGenerator
     /// and Rare, whose FRONTS are what <c>RelicFactory.PullNextRelicFromFront</c> takes.
     /// </summary>
     public static ShopDeque?[] PlayerDeques(
-        IReadOnlyList<Character> characters, UnlockState unlocks,
+        GameRules rules, IReadOnlyList<Character> characters, UnlockState unlocks,
         IReadOnlyList<UnlockState>? playerUnlocks, string rarity)
     {
-        var plan = PlanFor(characters, unlocks, playerUnlocks, withShop: false, withChest: false);
+        var plan = PlanFor(rules, characters, unlocks, playerUnlocks, withShop: false, withChest: false);
         var result = new ShopDeque?[characters.Count];
 
-        int draws = plan.Shared.Length;
+        int draws = 0;
+        foreach (var (_, count) in plan.Shared) draws += rules.ShuffleDraws(count);
 
         for (int p = 0; p < plan.Players.Length; p++)
         {
@@ -649,7 +651,7 @@ public static class RunGenerator
             {
                 if (bag.Layout[i].Rarity == rarity)
                     result[p] = new ShopDeque(draws, OfRarity(bag.Pool, rarity));
-                draws++;
+                draws += rules.ShuffleDraws(bag.Layout[i].Count);
             }
         }
         return result;
@@ -664,29 +666,29 @@ public static class RunGenerator
     /// moves these deques, and act generation is several hundred draws this does not need.
     /// </summary>
     public static IReadOnlyDictionary<string, List<PoolRelic>> PlayerRelicDeques(
-        ulong runSeed, IReadOnlyList<Character> characters, UnlockState unlocks,
+        GameRules rules, ulong runSeed, IReadOnlyList<Character> characters, UnlockState unlocks,
         IReadOnlyList<UnlockState>? playerUnlocks, int slot)
     {
-        var plan = AnyPlanFor(characters, unlocks, playerUnlocks);
+        var plan = AnyPlanFor(rules, characters, unlocks, playerUnlocks);
         var rng = new Rng(runSeed, GameHash.SnakeCase("UpFront"));
         var result = new Dictionary<string, List<PoolRelic>>(3, StringComparer.Ordinal);
 
-        for (int i = 0; i < plan.Shared.Length; i++) rng.BurnShuffle();
+        foreach (var (_, count) in plan.Shared) rules.BurnShuffle(rng, count);
         for (int p = 0; p < slot; p++)
-            for (int i = 0; i < plan.Players[p].Layout.Length; i++) rng.BurnShuffle();
+            foreach (var (_, count) in plan.Players[p].Layout) rules.BurnShuffle(rng, count);
 
         var bag = plan.Players[slot];
-        foreach (var (rarity, _) in bag.Layout)
+        foreach (var (rarity, count) in bag.Layout)
         {
             if (ChestRarities.Contains(rarity))
             {
                 var deque = new List<PoolRelic>(OfRarity(bag.Pool, rarity));
-                rng.UnstableShuffle(deque);
+                rules.Shuffle(rng, deque);
                 result[rarity] = deque;
             }
             else
             {
-                rng.BurnShuffle();
+                rules.BurnShuffle(rng, count);
             }
         }
         return result;
@@ -708,6 +710,7 @@ public static class RunGenerator
     /// </summary>
     private sealed class BagPlan
     {
+        public required GameRules Rules;
         public required Character[] Characters;
         public required UnlockState Unlocks;
         public required IReadOnlyList<UnlockState>? PlayerUnlocks;
@@ -726,19 +729,20 @@ public static class RunGenerator
         public required PlayerBag[] Players;
 
         public bool Matches(
-            IReadOnlyList<Character> characters, UnlockState unlocks,
+            GameRules rules, IReadOnlyList<Character> characters, UnlockState unlocks,
             IReadOnlyList<UnlockState>? playerUnlocks, bool withShop, bool withChest) =>
             WithShop == withShop && WithChest == withChest
-            && MatchesParty(characters, unlocks, playerUnlocks);
+            && MatchesParty(rules, characters, unlocks, playerUnlocks);
 
         /// <summary>
         /// Same party and unlock states, whichever deques were materialised. Enough for a caller
         /// that reads only <see cref="PlayerBag.Layout"/> and <see cref="PlayerBag.Pool"/>.
         /// </summary>
         public bool MatchesParty(
-            IReadOnlyList<Character> characters, UnlockState unlocks,
+            GameRules rules, IReadOnlyList<Character> characters, UnlockState unlocks,
             IReadOnlyList<UnlockState>? playerUnlocks)
         {
+            if (!ReferenceEquals(Rules, rules)) return false;
             if (!ReferenceEquals(Unlocks, unlocks) || !ReferenceEquals(PlayerUnlocks, playerUnlocks)) return false;
             if (Characters.Length != characters.Count) return false;
             for (int i = 0; i < Characters.Length; i++)
@@ -776,23 +780,25 @@ public static class RunGenerator
     /// the two of them evict each other's plan on every seed.
     /// </summary>
     private static BagPlan AnyPlanFor(
-        IReadOnlyList<Character> characters, UnlockState unlocks, IReadOnlyList<UnlockState>? playerUnlocks)
+        GameRules rules, IReadOnlyList<Character> characters, UnlockState unlocks,
+        IReadOnlyList<UnlockState>? playerUnlocks)
     {
         var cached = _bagPlan;
-        return cached is not null && cached.MatchesParty(characters, unlocks, playerUnlocks)
+        return cached is not null && cached.MatchesParty(rules, characters, unlocks, playerUnlocks)
             ? cached
-            : PlanFor(characters, unlocks, playerUnlocks, withShop: false, withChest: false);
+            : PlanFor(rules, characters, unlocks, playerUnlocks, withShop: false, withChest: false);
     }
 
     private static BagPlan PlanFor(
-        IReadOnlyList<Character> characters, UnlockState unlocks,
+        GameRules rules, IReadOnlyList<Character> characters, UnlockState unlocks,
         IReadOnlyList<UnlockState>? playerUnlocks, bool withShop, bool withChest)
     {
         var cached = _bagPlan;
-        if (cached is not null && cached.Matches(characters, unlocks, playerUnlocks, withShop, withChest))
+        if (cached is not null && cached.Matches(rules, characters, unlocks, playerUnlocks, withShop, withChest))
             return cached;
 
-        var sharedRun = Unlocked(RelicPoolData.SharedRelics, "Shared", unlocks);
+        var relics = rules.Relics;
+        var sharedRun = Unlocked(relics, relics.SharedRelics, "Shared", unlocks);
 
         var sharedLayout = DequeSizes(sharedRun, filtered: false).ToArray();
         var sharedSources = new PoolRelic[]?[sharedLayout.Length];
@@ -804,6 +810,7 @@ public static class RunGenerator
 
         var plan = new BagPlan
         {
+            Rules = rules,
             Characters = characters.ToArray(),
             Unlocks = unlocks,
             PlayerUnlocks = playerUnlocks,
@@ -819,8 +826,8 @@ public static class RunGenerator
             var mine = playerUnlocks is not null && p < playerUnlocks.Count ? playerUnlocks[p] : unlocks;
             var shared = ReferenceEquals(mine, unlocks)
                 ? sharedRun
-                : Unlocked(RelicPoolData.SharedRelics, "Shared", mine);
-            var own = Unlocked(RelicPoolData.RelicsFor(characters[p]), RelicPoolData.PoolKey(characters[p]), mine);
+                : Unlocked(relics, relics.SharedRelics, "Shared", mine);
+            var own = Unlocked(relics, relics.RelicsFor(characters[p]), RelicTables.PoolKey(characters[p]), mine);
 
             var bag = new PoolRelic[shared.Count + own.Count];
             for (int i = 0; i < shared.Count; i++) bag[i] = shared[i];
@@ -854,9 +861,9 @@ public static class RunGenerator
 
     /// <summary>Drops the relics an unrevealed epoch gates, keeping the surviving pool order.</summary>
     private static IReadOnlyList<PoolRelic> Unlocked(
-        IReadOnlyList<PoolRelic> pool, string poolKey, UnlockState unlocks)
+        RelicTables relics, IReadOnlyList<PoolRelic> pool, string poolKey, UnlockState unlocks)
     {
-        if (!RelicPoolData.EpochGates.TryGetValue(poolKey, out var gates)) return pool;
+        if (!relics.EpochGates.TryGetValue(poolKey, out var gates)) return pool;
 
         HashSet<string>? locked = null;
         foreach (var (epoch, names) in gates)
@@ -880,7 +887,7 @@ public static class RunGenerator
 
         foreach (var relic in pool)
         {
-            if (filtered && Array.IndexOf(RelicPoolData.GrabBagRarities, relic.Rarity) < 0) continue;
+            if (filtered && Array.IndexOf(RelicTables.GrabBagRarities, relic.Rarity) < 0) continue;
 
             if (index.TryGetValue(relic.Rarity, out int at))
                 order[at] = (relic.Rarity, order[at].Item2 + 1);

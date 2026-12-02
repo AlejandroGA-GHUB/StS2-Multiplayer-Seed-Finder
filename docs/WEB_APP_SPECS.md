@@ -232,6 +232,17 @@ grouping did.
 
 ## 7. Interaction detail
 
+### Branch
+Two full-width buttons above the Lobby, Main and Beta, each with its game version beneath the name
+and "(installed)" on the branch Steam has. The page starts on the installed branch (the catalog
+answers with it when asked for none). Switching fetches `/api/catalog?branch=`, re-reads the
+profile (the forced solo act is per branch), blanks any player or CharacterCards tickbox naming a
+character the branch lacks, and redraws every panel; whatever no longer fits is dropped the way a
+preset load drops it, and the status line counts what went. `state.branch` rides on every request
+(`withBranch`), is part of `LOBBY_PARAMS` so a result card keeps the branch it was found on, is
+saved in presets, and survives Clear. The drift banner is only shown on the installed branch, since
+the other branch's build is not on the machine.
+
 ### Lobby
 The player count runs 1 to 4, and 1 is a real singleplayer run rather than a co-op lobby of one: act
 selection, act length, the card pools and Neow's relic pool all follow it. The catalog ships both

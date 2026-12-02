@@ -140,7 +140,14 @@ public sealed record CatalogDto(
     string[] AncientArtSlugs, string[] EventArtSlugs, string[] BossArtSlugs,
     NeowCardRelicDto[] NeowCardRelics, ModifierDto[] Modifiers, int[][] RareFights,
     CardDto[] ColorlessPool, NeowRelicPayloadKindDto[] NeowRelicPayloads,
-    CapsuleRelicDto[] CapsuleRelics, CardDto[] BonesCurses);
+    CapsuleRelicDto[] CapsuleRelics, CardDto[] BonesCurses,
+    string Branch, string? InstalledBranch, GameBranchDto[] Branches);
+
+/// <summary>
+/// One Steam branch the page can predict for, as the branch buttons show it. <paramref name="Version"/>
+/// is the installed game's own version when Steam has this branch, else the build it was verified on.
+/// </summary>
+public sealed record GameBranchDto(string Slug, string Label, string Version, bool Installed);
 
 /// <summary>
 /// What the local game install knows about this player, for the "sync from my save" button.
@@ -418,6 +425,23 @@ public sealed record ModifierDto(
 
 public static class Query
 {
+    /// <summary>
+    /// The branch a request is for when it names none: the one Steam has installed, else beta.
+    /// Set once at startup, from the same install the rest of the app reads.
+    /// </summary>
+    public static GameRules DefaultRules { get; set; } = GameRules.Beta;
+
+    /// <summary>
+    /// ?branch=main|beta. Every endpoint that predicts reads it, because a seed generates
+    /// differently on each branch and the page can be pointed at either.
+    /// </summary>
+    public static GameRules Rules(IQueryCollection q)
+    {
+        var raw = q["branch"].ToString();
+        if (string.IsNullOrWhiteSpace(raw)) return DefaultRules;
+        return GameRules.Parse(raw) ?? throw new ArgumentException($"branch must be main or beta, got '{raw}'.");
+    }
+
     public static ulong? ULong(IQueryCollection q, string key) =>
         q.TryGetValue(key, out var v) && ulong.TryParse(v, out var n) ? n : null;
 
@@ -527,11 +551,11 @@ public static class Query
     /// <see cref="LobbyUnlocks"/> resolved: their own when imported, the run's otherwise.
     /// </summary>
     public static bool[] AllCharactersBySlot(
-        (UnlockState Run, IReadOnlyList<UnlockState>? PerPlayer) lobby, int players)
+        GameRules rules, (UnlockState Run, IReadOnlyList<UnlockState>? PerPlayer) lobby, int players)
     {
         var result = new bool[players];
         for (int i = 0; i < players; i++)
-            result[i] = (lobby.PerPlayer is { } own && i < own.Count ? own[i] : lobby.Run).AllCharactersUnlocked;
+            result[i] = (lobby.PerPlayer is { } own && i < own.Count ? own[i] : lobby.Run).AllCharactersUnlocked(rules);
         return result;
     }
 
@@ -545,6 +569,7 @@ public static class Query
         var chars = Characters(q["characters"]);
         var ctx = new NeowContext
         {
+            Rules = Rules(q),
             PlayerCount = players,
             AllCharactersUnlocked = q["allCharacters"] != "false",
             ScrollBoxesAvailable = q["scrollBoxes"] != "false",
@@ -567,7 +592,7 @@ public static class Query
         // unlocks: yours from progress.save, a partner's from their imported code, and yours
         // again for anyone not imported, which is the same assumption every other per-player
         // pool makes. ?allCharacters=false still takes it away from everybody.
-        ctx = ctx with { AllCharactersUnlockedBySlot = AllCharactersBySlot(lobbyUnlocks, players) };
+        ctx = ctx with { AllCharactersUnlockedBySlot = AllCharactersBySlot(ctx.Rules, lobbyUnlocks, players) };
 
         // Repeated ?relic=<slug>[:<require>] — e.g. silken_tress, silken_tress:all,
         // golden_pearl:p2. Shaped like ?ancient= on purpose: wanting one relic for the whole
@@ -602,7 +627,7 @@ public static class Query
             // relic=arcane_scroll:p1:corruption. Resolved against the pools of the players the
             // row is aimed at, since a card slug only means something inside a character's pool.
             var payload = parts.Length == 3 && parts[2].Length > 0
-                ? ParsePayloadCards(parts[2], found, rowRule, rowSlots, chars, players)
+                ? ParsePayloadCards(Rules(q), parts[2], found, rowRule, rowSlots, chars, players)
                 : null;
 
             neowWanted.Add(new NeowCriterion(found, rowRule, rowSlots, where, payload));
@@ -690,7 +715,7 @@ public static class Query
             if (!int.TryParse(parts[0], out var act) || act is < 1 or > 3)
                 throw new ArgumentException($"chest act must be 1, 2 or 3, got '{parts[0]}'");
 
-            var relic = ChestRelics.Find(parts[1])
+            var relic = ChestRelics.Find(Rules(q), parts[1])
                 ?? throw new ArgumentException($"no chest relic called '{parts[1]}'");
 
             int tolerance = 0;
@@ -736,7 +761,7 @@ public static class Query
     }
 
     private static IReadOnlyList<string> ParsePayloadCards(
-        string csv, NeowRelic relic, SlotRequirement rule, IReadOnlyList<int> slots,
+        GameRules rules, string csv, NeowRelic relic, SlotRequirement rule, IReadOnlyList<int> slots,
         IReadOnlyList<Character> chars, int players)
     {
         if (chars.Count != players)
@@ -760,7 +785,7 @@ public static class Query
             string? found = null;
             foreach (var slot in looking)
                 if (CardCatalog.FindIn(
-                        NeowCardPayload.Offerable(chars[slot], relic.Slug, null, players > 1),
+                        NeowCardPayload.Offerable(rules, chars[slot], relic.Slug, null, players > 1),
                         name) is { } hit) { found = hit; break; }
 
             resolved.Add(found ?? throw new ArgumentException(
@@ -863,7 +888,7 @@ public static class Query
                 slot = n - 1;
             }
 
-            var relic = ShopRelics.Find(parts[1])
+            var relic = ShopRelics.Find(Rules(q), parts[1])
                 ?? throw new ArgumentException($"no shop relic called '{parts[1]}'");
 
             int visit = 1;
@@ -915,7 +940,7 @@ public static class Query
             var lookIn = slot < 0 ? Enumerable.Range(0, players) : [slot];
             var found = lookIn
                 .Select(s => CardCatalog.Find(
-                    chars[s], parts[1], isMultiplayer: players > 1,
+                    Rules(q), chars[s], parts[1], isMultiplayer: players > 1,
                     addedCharacters: CharacterCardsModifier.AddedFor(chars[s], addedPools)))
                 .FirstOrDefault(x => x is not null);
 
@@ -980,7 +1005,7 @@ public static class Query
             var lookIn = slot < 0 ? Enumerable.Range(0, players) : [slot];
             var found = lookIn
                 .Select(s => CardCatalog.Find(
-                    chars[s], parts[1], isMultiplayer: players > 1,
+                    Rules(q), chars[s], parts[1], isMultiplayer: players > 1,
                     addedCharacters: CharacterCardsModifier.AddedFor(chars[s], addedPools)))
                 .FirstOrDefault(x => x is not null);
 
@@ -1018,7 +1043,7 @@ public static class Query
                 slot = n - 1;
             }
 
-            wanted.Add(new AllStarCriterion(slot, CardCatalog.FindColorless(parts[1], null, players > 1)
+            wanted.Add(new AllStarCriterion(slot, CardCatalog.FindColorless(Rules(q), parts[1], null, players > 1)
                 ?? throw new ArgumentException(
                     $"no colourless card called '{parts[1]}'. AllStar draws from the colourless "
                     + "pool only.")));
@@ -1099,7 +1124,7 @@ public static class Query
             // however many character tickboxes are on.
             var lookIn = slot < 0 ? Enumerable.Range(0, players) : [slot];
             var found = lookIn
-                .Select(s => CardCatalog.Find(chars[s], parts[1], isMultiplayer: players > 1))
+                .Select(s => CardCatalog.Find(Rules(q), chars[s], parts[1], isMultiplayer: players > 1))
                 .FirstOrDefault(x => x is not null);
 
             wanted.Add(new SpecializedCriterion(slot, found
@@ -1120,12 +1145,12 @@ public static class Query
         foreach (var raw in (StringValues)q["boss"])
         {
             if (string.IsNullOrWhiteSpace(raw)) continue;
-            var (act, name, _) = SplitAct(raw, "boss", "<act>:[!]<boss>");
+            var (act, name, _) = SplitAct(Rules(q), raw, "boss", "<act>:[!]<boss>");
 
             bool exclude = name.StartsWith('!');
             if (exclude) name = name[1..].Trim();
 
-            bosses.Add(new BossCriterion(act, ActCatalog.FindBoss(act, name)
+            bosses.Add(new BossCriterion(act, ActCatalog.FindBoss(Rules(q), act, name)
                 ?? throw new ArgumentException($"Act {act} never ends with '{name}'"), exclude));
         }
         return bosses;
@@ -1138,24 +1163,24 @@ public static class Query
         foreach (var raw in (StringValues)q["event"])
         {
             if (string.IsNullOrWhiteSpace(raw)) continue;
-            var (act, name, tail) = SplitAct(raw, "event", "<act>:<event>[:<within-first>]");
+            var (act, name, tail) = SplitAct(Rules(q), raw, "event", "<act>:<event>[:<within-first>]");
 
             int within = 3;
             if (tail is not null && (!int.TryParse(tail, out within) || within < 1))
                 throw new ArgumentException($"'{tail}' is not a position; it has to be 1 or more.");
 
-            events.Add(new EventCriterion(act, ActCatalog.FindEvent(act, name)
+            events.Add(new EventCriterion(act, ActCatalog.FindEvent(Rules(q), act, name)
                 ?? throw new ArgumentException($"Act {act} never offers '{name}'"), within));
         }
         return events;
     }
 
-    private static (int Act, string Name, string? Tail) SplitAct(string raw, string key, string shape)
+    private static (int Act, string Name, string? Tail) SplitAct(GameRules rules, string raw, string key, string shape)
     {
         var parts = raw.Split(':', 3, StringSplitOptions.TrimEntries);
         if (parts.Length < 2 || !int.TryParse(parts[0], out var act))
             throw new ArgumentException($"{key} wants {shape}, got '{raw}'");
-        if (!ActCatalog.ActNumbers.Contains(act))
+        if (!ActCatalog.ActNumbers(rules).Contains(act))
             throw new ArgumentException($"there is no act {act}");
         return (act, parts[1], parts.Length == 3 && parts[2].Length > 0 ? parts[2] : null);
     }
@@ -1207,7 +1232,7 @@ public static class Predictions
     /// are per player, so a slot reads its own rather than the run's superset.
     /// </param>
     public static SeedResultDto Describe(
-        string seed, int players, IReadOnlyList<Character> characters, SeedHit? hit = null,
+        GameRules rules, string seed, int players, IReadOnlyList<Character> characters, SeedHit? hit = null,
         int ascension = 0, UnlockState? unlocks = null, int extraChestPicks = 0,
         int[]? priorDraws = null, IReadOnlyList<UnlockState>? playerUnlocks = null,
         IReadOnlyList<RunModifier>? modifiers = null,
@@ -1231,9 +1256,10 @@ public static class Predictions
         // same rule the search applies, so Inspect and a search hit cannot show different offers.
         var ctx = new NeowContext
         {
+            Rules = rules,
             PlayerCount = players,
             AllCharactersUnlockedBySlot = Enumerable.Range(0, players)
-                .Select(s => Own(s).AllCharactersUnlocked).ToArray(),
+                .Select(s => Own(s).AllCharactersUnlocked(rules)).ToArray(),
         };
 
         // A Custom run never reaches Neow's own options, so there is nothing to report. See
@@ -1251,7 +1277,7 @@ public static class Predictions
         // The mode changes act selection itself, not just what follows: a solo run takes an
         // undiscovered act without rolling, and every act is one room longer.
         bool isMultiplayer = players > 1;
-        var selected = RunGenerator.SelectActs(runSeed, unlocks, isMultiplayer);
+        var selected = RunGenerator.SelectActs(rules, runSeed, unlocks, isMultiplayer);
 
         if (characters.Count == 0)
             return new SeedResultDto(
@@ -1282,7 +1308,7 @@ public static class Predictions
         // anyway, and it only happens for the handful of seeds actually being shown.
         var run = hit?.Run is { ShopRelics: not null, Chests: not null } ready
             ? ready
-            : RunGenerator.GenerateRun(runSeed, unlocks, isMultiplayer,
+            : RunGenerator.GenerateRun(rules, runSeed, unlocks, isMultiplayer,
                                        characters, selected, ascension, withShopRelics: true,
                                        playerUnlocks: playerUnlocks,
                                        withChestRelics: true,
@@ -1303,6 +1329,7 @@ public static class Predictions
                 var branches = AncientOffers
                     .Branches(ancient, runSeed, slot, new AncientContext
                     {
+                        Rules = rules,
                         ActIndex = act,
                         DeckClearedByModifier = RunModifiers.AnyClearsDeck(modifiers),
                     })
@@ -1338,7 +1365,7 @@ public static class Predictions
                 if (!NeowCardPayload.IsPredictable(relic.Slug)) continue;
 
                 var cards = NeowCardPayload.Generate(
-                    runSeed, slot, characters[slot], relic.Slug, Own(slot), isMultiplayer, ascension);
+                    rules, runSeed, slot, characters[slot], relic.Slug, Own(slot), isMultiplayer, ascension);
                 if (cards.Count > 0)
                     payloads.Add(new NeowPayloadDto(slot, relic.Slug, cards.Select(c => c.Slug).ToArray()));
             }
@@ -1356,7 +1383,7 @@ public static class Predictions
                 {
                     case RelicPayloadShape.Capsule:
                         relicPayloads.Add(new NeowRelicPayloadDto(slot, relic.Slug,
-                            NeowRelicPayload.Capsule(runSeed, slot, characters, unlocks, playerUnlocks, relic.Slug)
+                            NeowRelicPayload.Capsule(rules, runSeed, slot, characters, unlocks, playerUnlocks, relic.Slug)
                                 .Select(r => r.Slug).ToArray(),
                             null));
                         break;
@@ -1388,7 +1415,7 @@ public static class Predictions
 
         var firstFight = Enumerable.Range(0, players).Where(slot => !unreadable.Contains(slot)).SelectMany(slot =>
             CardRewardGenerator
-                .Hallway(runSeed, slot, characters[slot],
+                .Hallway(rules, runSeed, slot, characters[slot],
                          CardRewardGenerator.MaxPredictableFight, ascension, Own(slot),
                          prior[slot], isMultiplayer, AddedPoolsFor(slot))
                 .Fights
@@ -1426,7 +1453,7 @@ public static class Predictions
                 var card = hit?.SpecializedCards is { } known && slot < known.Length && known[slot] is { } t
                     ? t
                     : SpecializedPayload.Predict(
-                        runSeed, slot, characters[slot], Own(slot), isMultiplayer, specPrior)?.TypeName;
+                        rules, runSeed, slot, characters[slot], Own(slot), isMultiplayer, specPrior)?.TypeName;
 
                 if (card is null) continue;
                 specialized.Add(new SpecializedDto(
@@ -1445,7 +1472,7 @@ public static class Predictions
                 var names = hit?.AllStarCards is { } drawn && slot < drawn.Length
                     ? drawn[slot]
                     : AllStarPayload
-                        .Predict(runSeed, slot, Own(slot), isMultiplayer, allStarPrior)
+                        .Predict(rules, runSeed, slot, Own(slot), isMultiplayer, allStarPrior)
                         .Select(c => c.TypeName).ToArray();
 
                 if (names.Length == 0) continue;
@@ -1468,7 +1495,7 @@ public static class Predictions
                 var rewards = hit?.DraftRewards is { } walked && slot < walked.Length
                     ? walked[slot]
                     : DraftPayload
-                        .Predict(runSeed, slot, characters[slot], Own(slot), isMultiplayer,
+                        .Predict(rules, runSeed, slot, characters[slot], Own(slot), isMultiplayer,
                                  ascension, draftPrior, AddedPoolsFor(slot))
                         .Select(r => r.Select(c => c.TypeName).ToArray())
                         .ToArray();

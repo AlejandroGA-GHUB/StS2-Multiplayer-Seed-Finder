@@ -163,19 +163,49 @@ public struct GpuRandom
     /// Where the entry at <paramref name="pos"/> of a <paramref name="length"/>-long list ends up
     /// after <c>UnstableShuffle</c> on this stream, without shuffling anything. The shuffle is a
     /// descending Fisher-Yates, so it is a sequence of swaps and one index can be followed through
-    /// them. Spends this stream's one draw.
+    /// them.
+    ///
+    /// <paramref name="oneDraw"/> is <c>GameRules.OneDrawShuffle</c> as an int, since kernel
+    /// parameters are plain values: non-zero (beta) runs the swaps on a stream seeded by this
+    /// one's next draw, so this stream spends one draw; zero (main) runs them on this stream
+    /// itself, length - 1 draws. Uniform across a launch, so the branch costs nothing.
     /// </summary>
-    public int FollowShuffle(int length, int pos)
+    public int FollowShuffle(int length, int pos, int oneDraw)
     {
-        var s = ShuffleStream();
+        if (oneDraw != 0)
+        {
+            var s = ShuffleStream();
+            return s.FollowSwaps(length, pos);
+        }
+        return FollowSwaps(length, pos);
+    }
+
+    /// <summary>The swaps alone, drawn from this stream.</summary>
+    private int FollowSwaps(int length, int pos)
+    {
         for (int n = length - 1; n >= 1; n--)
         {
-            int k = s.NextInt(n + 1);
+            int k = NextInt(n + 1);
             if (pos == k) pos = n;
             else if (pos == n) pos = k;
         }
         return pos;
     }
+
+    /// <summary>Advances this stream exactly as a shuffle of <paramref name="length"/> would.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void BurnShuffle(int length, int oneDraw)
+    {
+        if (oneDraw != 0) NextULongInner();
+        else if (length > 1) Burn(length - 1);
+    }
+
+    /// <summary>
+    /// The stream a shuffle's swaps are drawn from: a fresh one seeded off this one (beta), or
+    /// this one itself (main). Returned by value, so on main the caller writes it back.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public GpuRandom SwapStream(int oneDraw) => oneDraw != 0 ? ShuffleStream() : this;
 
     /// <summary>
     /// The game's named-generator constructor, <c>new Rng(seed, name)</c>, which derives a

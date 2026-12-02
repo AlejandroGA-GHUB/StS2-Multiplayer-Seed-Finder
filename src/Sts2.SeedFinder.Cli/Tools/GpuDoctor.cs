@@ -65,6 +65,34 @@ public static class GpuDoctor
         Report(onDevice);
         ok &= onDevice.Passed;
 
+        // Every check below runs once per branch. The kernels are shared and take the branch as
+        // flags, so a kernel that ignored a flag passes one branch and fails the other.
+        foreach (var rules in GameRules.All)
+        {
+            _rules = rules;
+            Console.WriteLine();
+            Console.WriteLine($"{rules.Label} branch ({rules.Version})");
+            ok &= CheckBranch(engine);
+        }
+        _rules = GameRules.Beta;
+
+        Console.WriteLine();
+
+        if (bench) Benchmark(engine);
+
+        Console.WriteLine(ok
+            ? "GPU kernels agree with Core."
+            : "GPU kernels DISAGREE with Core. The GPU path must stay off until this is fixed.");
+        return ok ? 0 : 2;
+    }
+
+    /// <summary>The branch the current pass of <see cref="CheckBranch"/> is checking.</summary>
+    private static GameRules _rules = GameRules.Beta;
+
+    private static bool CheckBranch(GpuEngine engine)
+    {
+        bool ok = true;
+
         // Every combination that changes the kernel's control flow: lobby size, "any slot"
         // against "these slots", and a relic at a different index in the candidate list.
         foreach (var (label, criteria, span) in PredicateCases())
@@ -77,7 +105,7 @@ public static class GpuDoctor
         // Dense on purpose: "any of four players" matches about a third of all seeds, which is
         // what makes a tile overrun its hit buffer and exercise the retry.
         {
-            var ctx = new NeowContext { PlayerCount = 4 };
+            var ctx = new NeowContext { Rules = _rules, PlayerCount = 4 };
             var candidates = NeowGenerator.CurseCandidates(ctx);
             var dense = new SearchCriteria
             {
@@ -97,7 +125,7 @@ public static class GpuDoctor
             foreach (int fight in new[] { 1, 2 })
             {
                 var check = GpuVerifyCards.Run(
-                    engine,
+                    engine, _rules,
                     new[] { Sts2.SeedFinder.Core.Acts.Character.Ironclad, Sts2.SeedFinder.Core.Acts.Character.Silent },
                     ascension, unlocks: null, start: 9_000_000_000, samples: 20_000, fight: fight);
                 Report(check with { Name = $"{check.Name} A{ascension}" });
@@ -110,7 +138,7 @@ public static class GpuDoctor
         // the co-op pool would fail on rather than coincidentally pass.
         {
             var check = GpuVerifyCards.Run(
-                engine, new[] { Sts2.SeedFinder.Core.Acts.Character.Defect },
+                engine, _rules, new[] { Sts2.SeedFinder.Core.Acts.Character.Defect },
                 ascension: 0, unlocks: null, start: 9_500_000_000, samples: 20_000, fight: 2);
             Report(check with { Name = $"{check.Name} solo" });
             ok &= check.Passed;
@@ -133,7 +161,7 @@ public static class GpuDoctor
                 // on both slots at once is rare enough to need ten times the seeds to matter.
                 int samples = relic == "lead_paperweight" ? 200_000 : 20_000;
                 var check = GpuVerifyCards.RunPayload(
-                    engine, party, unlocks: null, start: 10_000_000_000, samples: samples, relicSlug: relic);
+                    engine, _rules, party, unlocks: null, start: 10_000_000_000, samples: samples, relicSlug: relic);
                 Report(check);
                 ok &= check.Passed;
             }
@@ -143,7 +171,7 @@ public static class GpuDoctor
             foreach (var draws in new[] { new[] { 1, 0 }, new[] { 3, 9 } })
             {
                 var check = GpuVerifyCards.Run(
-                    engine, party, ascension: 0, unlocks: null,
+                    engine, _rules, party, ascension: 0, unlocks: null,
                     start: 10_500_000_000, samples: 20_000, fight: 2, priorDraws: draws);
                 Report(check with { Name = $"{check.Name} ({draws[0]}/{draws[1]})" });
                 ok &= check.Passed;
@@ -156,7 +184,7 @@ public static class GpuDoctor
             foreach (var takers in new[] { new[] { 0 }, new[] { 0, 1 } })
             {
                 var check = GpuVerifyCards.Run(
-                    engine, duo, ascension: 0, unlocks: null,
+                    engine, _rules, duo, ascension: 0, unlocks: null,
                     start: 10_600_000_000, samples: 20_000, fight: 2, bonesTakers: takers);
                 Report(check with { Name = $"{check.Name} (neows bones {string.Join("+", takers.Select(t => $"p{t + 1}"))})" });
                 ok &= check.Passed;
@@ -171,13 +199,13 @@ public static class GpuDoctor
             var bySlot = new UnlockState?[] { new UnlockState(), MissingCardEpochs(Character.Silent) };
 
             var fights = GpuVerifyCards.Run(
-                engine, twins, ascension: 0, unlocks: null,
+                engine, _rules, twins, ascension: 0, unlocks: null,
                 start: 10_750_000_000, samples: 20_000, fight: 2, unlocksBySlot: bySlot);
             Report(fights with { Name = $"{fights.Name}, partner missing card epochs" });
             ok &= fights.Passed;
 
             var payload = GpuVerifyCards.RunPayload(
-                engine, twins, unlocks: null, start: 10_750_000_000, samples: 20_000,
+                engine, _rules, twins, unlocks: null, start: 10_750_000_000, samples: 20_000,
                 relicSlug: "hefty_tablet", unlocksBySlot: bySlot);
             Report(payload with { Name = $"{payload.Name}, partner missing card epochs" });
             ok &= payload.Passed;
@@ -224,14 +252,7 @@ public static class GpuDoctor
             ok &= check.Passed;
         }
 
-        Console.WriteLine();
-
-        if (bench) Benchmark(engine);
-
-        Console.WriteLine(ok
-            ? "GPU kernels agree with Core."
-            : "GPU kernels DISAGREE with Core. The GPU path must stay off until this is fixed.");
-        return ok ? 0 : 2;
+        return ok;
     }
 
     /// <summary>
@@ -242,7 +263,7 @@ public static class GpuDoctor
     {
         foreach (int players in new[] { 2, 3, 4 })
         {
-            var ctx = new NeowContext { PlayerCount = players };
+            var ctx = new NeowContext { Rules = _rules, PlayerCount = players };
             var candidates = NeowGenerator.CurseCandidates(ctx);
 
             SearchCriteria With(params NeowCriterion[] wants) =>
@@ -330,7 +351,7 @@ public static class GpuDoctor
         // and every relic after it moves up one. Uniform, so the kernel still holds one pool and
         // must agree exactly; the last relic is the one the missing entry moves.
         {
-            var ctx = new NeowContext { PlayerCount = 2, AllCharactersUnlockedBySlot = new[] { false, false } };
+            var ctx = new NeowContext { Rules = _rules, PlayerCount = 2, AllCharactersUnlockedBySlot = new[] { false, false } };
             var positives = NeowRelics.Positives.Where(ctx.IsAllowed).ToList();
             yield return ($"2p positive/{positives[^1].Slug}, nobody has every character",
                 new SearchCriteria
@@ -360,7 +381,7 @@ public static class GpuDoctor
 
         SearchCriteria Build(IReadOnlyList<Character> party, int ascension = 0) => new()
         {
-            Context = new NeowContext { PlayerCount = party.Count },
+            Context = new NeowContext { Rules = _rules, PlayerCount = party.Count },
             Characters = party,
             Ascension = ascension,
         };
@@ -415,7 +436,7 @@ public static class GpuDoctor
         // stream from the act cases: where one relic lands in one shuffle, rather than whether
         // the stream is still in step several hundred draws later. P2 matters separately from
         // P1 because its deque starts a whole bag further in.
-        var shop = ShopRelics.All.First().Slug;
+        var shop = ShopRelics.All(_rules).First().Slug;
 
         yield return ("shop p1 first visit", Build(duo) with
         {
@@ -498,12 +519,12 @@ public static class GpuDoctor
     private static IEnumerable<(string Label, SearchCriteria Criteria, int Samples)> RelicPayloadCases()
     {
         var duo = new[] { Character.Ironclad, Character.Silent };
-        var ctx = new NeowContext { PlayerCount = 2 };
+        var ctx = new NeowContext { Rules = _rules, PlayerCount = 2 };
         var mixed = new[] { new UnlockState(), PartlyUnlocked };
         var full = new UnlockState();
 
         string First(string rarity, int slot, IReadOnlyList<UnlockState>? players) =>
-            RunGenerator.PlayerDeques(duo, players is null ? full : UnlockState.Union(players), players, rarity)[slot]!
+            RunGenerator.PlayerDeques(_rules, duo, players is null ? full : UnlockState.Union(players), players, rarity)[slot]!
                 .Relics[0].Slug;
 
         NeowCriterion Want(string relic, SlotRequirement rule, int[]? slots, string[]? relics = null, string? curse = null) =>
@@ -528,8 +549,8 @@ public static class GpuDoctor
             {
                 Want("large_capsule", SlotRequirement.Specific, new[] { 1 }, new[]
                 {
-                    RunGenerator.PlayerDeques(duo, full, null, "Common")[1]!.Relics[0].Slug,
-                    RunGenerator.PlayerDeques(duo, full, null, "Common")[1]!.Relics[1].Slug,
+                    RunGenerator.PlayerDeques(_rules, duo, full, null, "Common")[1]!.Relics[0].Slug,
+                    RunGenerator.PlayerDeques(_rules, duo, full, null, "Common")[1]!.Relics[1].Slug,
                 }),
             },
         }, 400_000);
@@ -551,7 +572,7 @@ public static class GpuDoctor
         // so a list built for the wrong mode is the wrong length.
         yield return ("neows bones solo, Winged Boots, and a curse", new SearchCriteria
         {
-            Context = new NeowContext { PlayerCount = 1 }, Characters = new[] { Character.Defect },
+            Context = new NeowContext { Rules = _rules, PlayerCount = 1 }, Characters = new[] { Character.Defect },
             NeowRelicsWanted = new[] { Want("neows_bones", SlotRequirement.Any, null, new[] { "winged_boots" }, "Regret") },
         }, 100_000);
     }
@@ -559,7 +580,7 @@ public static class GpuDoctor
     private static IEnumerable<(string Label, SearchCriteria Criteria, ulong Count)> PlannerCases()
     {
         var duo = new[] { Character.Ironclad, Character.Silent };
-        var ctx = new NeowContext { PlayerCount = 2 };
+        var ctx = new NeowContext { Rules = _rules, PlayerCount = 2 };
 
         // The relic payload stage through TryPlan, with the offer on top: the CPU then has to
         // agree that the capsule was offered at all, and a Bones curse has to be certain.
@@ -570,14 +591,14 @@ public static class GpuDoctor
             NeowRelicsWanted = new[]
             {
                 new NeowCriterion(NeowRelics.Find("large_capsule")!, SlotRequirement.Specific, new[] { 0 },
-                    PayloadRelics: new[] { RunGenerator.PlayerDeques(duo, new UnlockState(), null, "Common")[0]!.Relics[0].Slug }),
+                    PayloadRelics: new[] { RunGenerator.PlayerDeques(_rules, duo, new UnlockState(), null, "Common")[0]!.Relics[0].Slug }),
                 new NeowCriterion(NeowRelics.Find("neows_bones")!, PayloadCurse: "Doubt"),
             },
         }, 4_000_000);
 
         // Neow's Bones as the pick ahead of the fights, once named outright and once implied by
         // a criterion that pins what it deals, which says that player took it.
-        var bonesP1 = CardRewardGenerator.PoolFor(Character.Ironclad, null)
+        var bonesP1 = CardRewardGenerator.PoolFor(_rules, Character.Ironclad, null)
             .First(e => e.Rarity == CardRarity.Common).TypeName;
         yield return ("cards p1 fight 2 after neows bones", new SearchCriteria
         {
@@ -587,7 +608,7 @@ public static class GpuDoctor
             Cards = new[] { new CardCriterion(0, bonesP1, 2) },
         }, 400_000);
 
-        var bonesP2 = CardRewardGenerator.PoolFor(Character.Silent, null)
+        var bonesP2 = CardRewardGenerator.PoolFor(_rules, Character.Silent, null)
             .First(e => e.Rarity == CardRarity.Common).TypeName;
         yield return ("cards p2 after a pinned neows bones deal", new SearchCriteria
         {
@@ -603,7 +624,7 @@ public static class GpuDoctor
 
         // A control: with one unlock state for everybody there is nothing for the per-slot
         // pools to get wrong, so a failure here is the comparison itself, not the unlocks.
-        var p1Common = CardRewardGenerator.PoolFor(Character.Ironclad, null)
+        var p1Common = CardRewardGenerator.PoolFor(_rules, Character.Ironclad, null)
             .First(e => e.Rarity == CardRarity.Common).TypeName;
         yield return ("cards p1, one unlock state", new SearchCriteria
         {
@@ -615,7 +636,7 @@ public static class GpuDoctor
         // P2's own pool is nine cards short of the union's. Fight 2 so the pity counter and a
         // second reward both run over the shorter pool.
         var mixed = new[] { new UnlockState(), MissingCardEpochs(Character.Silent) };
-        var p2Pool = CardRewardGenerator.PoolFor(Character.Silent, mixed[1]);
+        var p2Pool = CardRewardGenerator.PoolFor(_rules, Character.Silent, mixed[1]);
         var p2Common = p2Pool.First(e => e.Rarity == CardRarity.Common).TypeName;
 
         yield return ("cards p2, partner missing card epochs", new SearchCriteria
@@ -633,19 +654,19 @@ public static class GpuDoctor
         // below is one a wrong shortcut would reject real seeds on.
         var four = new[] { Character.Ironclad, Character.Silent, Character.Defect, Character.Regent };
         var trio = new[] { Character.Ironclad, Character.Silent, Character.Defect };
-        string CommonOf(Character c, int nth = 0) => CardRewardGenerator.PoolFor(c, null)
+        string CommonOf(Character c, int nth = 0) => CardRewardGenerator.PoolFor(_rules, c, null)
             .Where(e => e.Rarity == CardRarity.Common).ElementAt(nth).TypeName;
 
         yield return ("cards p3 fight 2 only, 4p", new SearchCriteria
         {
-            Context = new NeowContext { PlayerCount = 4 },
+            Context = new NeowContext { Rules = _rules, PlayerCount = 4 },
             Characters = four,
             Cards = new[] { new CardCriterion(2, CommonOf(Character.Defect), 2) },
         }, 200_000);
 
         yield return ("cards anyone fight 1 + p1 fight 2, 3p", new SearchCriteria
         {
-            Context = new NeowContext { PlayerCount = 3 },
+            Context = new NeowContext { Rules = _rules, PlayerCount = 3 },
             Characters = trio,
             Cards = new[]
             {
@@ -656,7 +677,7 @@ public static class GpuDoctor
 
         yield return ("cards p2 any order x2, 3p", new SearchCriteria
         {
-            Context = new NeowContext { PlayerCount = 3 },
+            Context = new NeowContext { Rules = _rules, PlayerCount = 3 },
             Characters = trio,
             CardOrder = CardOrder.AnyPermutation,
             Cards = new[]
@@ -714,7 +735,7 @@ public static class GpuDoctor
         // wrong prior or a wrong pool would move.
 
         var ironCommon = CommonOf(Character.Ironclad);
-        var colorless = AllStarPayload.Pool();
+        var colorless = AllStarPayload.Pool(_rules);
         var colorlessA = colorless[0].TypeName;
         var colorlessB = colorless[^1].TypeName;
 
@@ -764,7 +785,7 @@ public static class GpuDoctor
         // so this also covers the pools being built without a known party.
         yield return ("all star any player", new SearchCriteria
         {
-            Context = new NeowContext { PlayerCount = 3 },
+            Context = new NeowContext { Rules = _rules, PlayerCount = 3 },
             Characters = trio,
             Modifiers = new[] { RunModifier.AllStar },
             AllStar = new[] { new AllStarCriterion(-1, colorlessB) },
@@ -840,7 +861,7 @@ public static class GpuDoctor
         // The two shapes that are not the rares walk, through the planner this time: it is what
         // builds the pools and the per-slot shape array, and a kernel check cannot see it doing
         // that differently from Core.
-        var massive = NeowCardPayload.MassiveScrollPool(Character.Ironclad).First().TypeName;
+        var massive = NeowCardPayload.MassiveScrollPool(_rules, Character.Ironclad).First().TypeName;
         yield return ("massive scroll p1", new SearchCriteria
         {
             Context = ctx,
@@ -857,7 +878,7 @@ public static class GpuDoctor
         // kernel's looser "present at all", which is the one place this stage over-accepts.
         var defectDuo = new[] { Character.Defect, Character.Silent };
         var boxPool = NeowCardPayload
-            .Offerable(Character.Defect, "scroll_boxes").ToList();
+            .Offerable(_rules, Character.Defect, "scroll_boxes").ToList();
         yield return ("scroll boxes p1, defect, two cards", new SearchCriteria
         {
             Context = ctx,
@@ -879,7 +900,7 @@ public static class GpuDoctor
         // right side of the threshold, and "any player" so every slot is armed. Then beside a
         // Massive Scroll on the other slot: two rolled shapes over two different pool tables,
         // which one stream per slot allows.
-        var colorlessRare = NeowCardPayload.Offerable(Character.Ironclad, "lead_paperweight")
+        var colorlessRare = NeowCardPayload.Offerable(_rules, Character.Ironclad, "lead_paperweight")
             .First(e => e.Rarity == CardRarity.Rare).TypeName;
         yield return ("lead paperweight any player, a rare", new SearchCriteria
         {
@@ -913,7 +934,7 @@ public static class GpuDoctor
     /// </summary>
     private static IEnumerable<(string Label, SearchCriteria Criteria, ulong Count)> NeowPoolCases()
     {
-        var ctx = new NeowContext { PlayerCount = 2, AllCharactersUnlockedBySlot = new[] { true, false } };
+        var ctx = new NeowContext { Rules = _rules, PlayerCount = 2, AllCharactersUnlockedBySlot = new[] { true, false } };
         var curse = NeowGenerator.CurseCandidates(ctx)[0];
 
         yield return ("curse p1 + lead paperweight p2, kaleidoscope for p1 only", new SearchCriteria
@@ -929,12 +950,12 @@ public static class GpuDoctor
 
     /// <summary>
     /// A profile missing every card epoch one character has, and nothing else. Read off
-    /// <see cref="CardPoolData.EpochGates"/> rather than written out, so a patch that renames or
+    /// <see cref="_rules.Cards.EpochGates"/> rather than written out, so a patch that renames or
     /// adds one cannot quietly turn this into a fully-unlocked case that tests nothing.
     /// </summary>
     private static UnlockState MissingCardEpochs(Character character)
     {
-        var missing = CardPoolData.EpochGates[character.ToString()].Keys.ToHashSet();
+        var missing = _rules.Cards.EpochGates[character.ToString()].Keys.ToHashSet();
         return UnlockState.FromRevealedEpochs(UnlockCode.Epochs
             .Where(e => !missing.Contains(e))
             .Select(GameHash.Slugify));
@@ -976,7 +997,7 @@ public static class GpuDoctor
     {
         Console.WriteLine("Throughput");
 
-        var ctx = new NeowContext { PlayerCount = 2 };
+        var ctx = new NeowContext { Rules = _rules, PlayerCount = 2 };
         var candidates = NeowGenerator.CurseCandidates(ctx);
         var benchCriteria = new SearchCriteria
         {
@@ -1012,7 +1033,7 @@ public static class GpuDoctor
         // here is the only way to tell a slow kernel from a slow consumer.
         var runCriteria = new SearchCriteria
         {
-            Context = new NeowContext { PlayerCount = 2 },
+            Context = new NeowContext { Rules = _rules, PlayerCount = 2 },
             Characters = new[] { Character.Ironclad, Character.Silent },
             Bosses = new[] { new BossCriterion(3, "QueenBoss") },
         };
@@ -1023,7 +1044,7 @@ public static class GpuDoctor
         var shopCriteria = runCriteria with
         {
             Bosses = Array.Empty<BossCriterion>(),
-            ShopRelicsWanted = new[] { new ShopRelicCriterion(0, ShopRelics.All.First().Slug) },
+            ShopRelicsWanted = new[] { new ShopRelicCriterion(0, ShopRelics.All(_rules).First().Slug) },
         };
 
         foreach (var (label, criteria, counts) in new[]

@@ -20,7 +20,11 @@ public static class Refresh
     /// </summary>
     private const double CollapseFloor = 0.5;
 
-    public static int Run(string? gameDirArg, bool force, bool dryRun)
+    /// <param name="branchArg">
+    /// <c>--branch</c>: which branch's tables to write. Normally read off the install, from the
+    /// Steam manifest; needed only for an install Steam does not manage.
+    /// </param>
+    public static int Run(string? gameDirArg, bool force, bool dryRun, string? branchArg = null)
     {
         var install = gameDirArg ?? GameInstall.Find();
         var dll = GameInstall.AssemblyPath(install);
@@ -32,8 +36,31 @@ public static class Refresh
         }
 
         var release = GameInstall.ReadRelease(install);
-        var verified = VerifiedBuild.Load();
+
+        // Each branch keeps its own tables, so writing main's game over beta's would break every
+        // beta search while looking like a routine refresh. The branch is never guessed.
+        GameBranch branch;
+        if (branchArg is not null)
+        {
+            if (GameRules.Parse(branchArg) is not { } forced)
+            {
+                Console.Error.WriteLine($"--branch must be main or beta, got '{branchArg}'.");
+                return 1;
+            }
+            branch = forced.Branch;
+        }
+        else if (release.Branch is { } detected) branch = detected;
+        else
+        {
+            Console.Error.WriteLine("Could not tell whether this install is on Steam's main or beta branch.");
+            Console.Error.WriteLine("Pass it:  sts2seed --refresh --branch main   (or beta)");
+            return 1;
+        }
+
+        var verified = VerifiedBuild.Load(branch);
         Console.WriteLine($"Reading {dll}");
+        Console.WriteLine($"Writing the {GameRules.For(branch).Label} branch's tables"
+                          + (branchArg is null ? " (the branch Steam has installed)." : ", as asked."));
         Console.WriteLine($"Game {release.Version ?? "(unknown version)"}, "
                           + $"this checkout was built against {verified.Version}");
         if (release.HasMods)
@@ -82,9 +109,9 @@ public static class Refresh
         var outputs = new List<Generated>();
         try
         {
-            outputs.Add(RelicPools.Generate(game, release.Version ?? "unknown"));
-            outputs.Add(CardPools.Generate(game, release.Version ?? "unknown"));
-            outputs.Add(ActTables.Generate(game, release.Version ?? "unknown"));
+            outputs.Add(RelicPools.Generate(game, release.Version ?? "unknown", branch));
+            outputs.Add(CardPools.Generate(game, release.Version ?? "unknown", branch));
+            outputs.Add(ActTables.Generate(game, release.Version ?? "unknown", branch));
         }
         catch (StructuralChangeException ex)
         {
@@ -128,7 +155,7 @@ public static class Refresh
         // Reported before any early exit: a dry run should tell you everything it found, and a
         // draw-order change is the finding a user most needs, since no amount of regenerating
         // will address it.
-        ReportMethodChanges(dll, release.Version ?? "unknown");
+        ReportMethodChanges(dll, release.Version ?? "unknown", branch);
 
         if (refused > 0)
         {
@@ -159,9 +186,9 @@ public static class Refresh
     /// code. Naming them is the whole of what a tool can do, and it is the difference between
     /// reading one method and reading the assembly.
     /// </summary>
-    private static void ReportMethodChanges(string dll, string gameVersion)
+    private static void ReportMethodChanges(string dll, string gameVersion, GameBranch branch)
     {
-        var comparison = MethodSnapshots.Compare(dll, gameVersion, MethodSnapshots.Load());
+        var comparison = MethodSnapshots.Compare(dll, gameVersion, MethodSnapshots.Load(branch), branch);
 
         if (comparison.Incomparable is not null)
         {
@@ -172,7 +199,7 @@ public static class Refresh
 
         if (comparison.Changed.Count == 0 && comparison.Missing.Count == 0)
         {
-            Console.WriteLine($"Draw order: all {MirrorMap.All.Length} mirrored methods unchanged.");
+            Console.WriteLine($"Draw order: all {MirrorMap.On(branch).Length} mirrored methods unchanged.");
             Console.WriteLine();
             return;
         }

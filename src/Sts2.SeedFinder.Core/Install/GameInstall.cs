@@ -50,7 +50,7 @@ public static partial class GameInstall
     /// same version number, which a version comparison would wave through.
     /// </param>
     /// <param name="HasMods">
-    /// Whether a mods folder is present. Mods append to the content pools through
+    /// Whether the mods folder has anything in it. Mods append to the content pools through
     /// <c>ModHelper.ConcatModelsFromMods</c>, which changes pool SIZES, which changes how many
     /// draws each shuffle costs, which moves every draw after it. The result looks exactly like
     /// a port bug, so it is worth naming rather than debugging.
@@ -59,6 +59,12 @@ public static partial class GameInstall
     {
         /// <summary>True when there was no install to read, so nothing can be compared.</summary>
         public bool Missing => Version is null && AssemblyHash is null;
+
+        /// <summary>
+        /// The Steam branch this install is on, or null when neither Steam nor the version says.
+        /// See <see cref="GameInstall.Branch"/>.
+        /// </summary>
+        public GameBranch? Branch { get; init; }
     }
 
     public static Release ReadRelease(string? installDir)
@@ -84,10 +90,90 @@ public static partial class GameInstall
         }
 
         bool mods = false;
-        try { mods = Directory.Exists(Path.Combine(installDir, "mods")); }
+        // An empty folder is left behind when the last mod is removed, and it loads nothing.
+        try
+        {
+            var dir = Path.Combine(installDir, "mods");
+            mods = Directory.Exists(dir)
+                && Directory.EnumerateFileSystemEntries(dir, "*", SearchOption.AllDirectories).Any();
+        }
         catch { /* unreadable is not modded */ }
 
-        return new Release(version, hash, mods);
+        return new Release(version, hash, mods) { Branch = Branch(installDir, version) };
+    }
+
+    /// <summary>Slay the Spire 2's Steam app id, which names its manifest.</summary>
+    private const string SteamAppId = "2868840";
+
+    [GeneratedRegex(@"""(UserConfig|MountedConfig)""\s*\{[^{}]*?""BetaKey""\s*""([^""]*)""",
+                    RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex BetaKey();
+
+    /// <summary>
+    /// Which Steam branch the install is on.
+    ///
+    /// Steam records it in the app's manifest beside the library's <c>common</c> folder:
+    /// <c>BetaKey</c> is <c>public</c> on main and <c>public-beta</c> on the beta. The MOUNTED
+    /// key is what is on disk; the user's choice can be ahead of it while an update downloads,
+    /// so it is only read when the mounted one is absent. Without a manifest (a copied install,
+    /// another store) the version decides, by matching it to the branch whose tables share its
+    /// major and minor version. Null when nothing matches, which callers report rather than guess.
+    /// </summary>
+    public static GameBranch? Branch(string? installDir, string? version = null)
+    {
+        if (installDir is null) return null;
+        try
+        {
+            var manifest = Path.GetFullPath(
+                Path.Combine(installDir, "..", "..", $"appmanifest_{SteamAppId}.acf"));
+            if (File.Exists(manifest))
+            {
+                string? mounted = null, chosen = null;
+                foreach (Match m in BetaKey().Matches(File.ReadAllText(manifest)))
+                {
+                    if (m.Groups[1].Value.Equals("MountedConfig", StringComparison.OrdinalIgnoreCase))
+                        mounted = m.Groups[2].Value;
+                    else chosen = m.Groups[2].Value;
+                }
+                var key = mounted ?? chosen;
+                if (key is not null)
+                    return key.Length == 0 || key.Equals("public", StringComparison.OrdinalIgnoreCase)
+                        ? GameBranch.Main
+                        : key.Contains("beta", StringComparison.OrdinalIgnoreCase) ? GameBranch.Beta : null;
+            }
+        }
+        catch
+        {
+            // Unreadable is unknown, and the version below still gets a say.
+        }
+        return BranchOfVersion(version ?? ReadVersionOnly(installDir));
+    }
+
+    /// <summary>The branch whose tables share this version's major and minor, e.g. v0.111.x is main.</summary>
+    public static GameBranch? BranchOfVersion(string? version)
+    {
+        static string? MajorMinor(string? v)
+        {
+            if (v is null) return null;
+            var parts = v.TrimStart('v', 'V').Split('.');
+            return parts.Length >= 2 ? parts[0] + "." + parts[1] : null;
+        }
+        var want = MajorMinor(version);
+        if (want is null) return null;
+        foreach (var rules in GameRules.All)
+            if (MajorMinor(rules.Version) == want) return rules.Branch;
+        return null;
+    }
+
+    private static string? ReadVersionOnly(string installDir)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(
+                File.ReadAllText(Path.Combine(installDir, "release_info.json")));
+            return doc.RootElement.TryGetProperty("version", out var v) ? v.GetString() : null;
+        }
+        catch { return null; }
     }
 
     /// <summary>The game assembly every tool here reads, or null when it is not where it should be.</summary>

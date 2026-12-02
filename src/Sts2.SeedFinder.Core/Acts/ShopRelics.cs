@@ -14,27 +14,40 @@ namespace Sts2.SeedFinder.Core.Acts;
 public static class ShopRelics
 {
     /// <summary>Every relic that can appear in the third slot, for the given party.</summary>
-    public static IReadOnlyList<PoolRelic> For(IEnumerable<Character> characters)
+    public static IReadOnlyList<PoolRelic> For(GameRules rules, IEnumerable<Character> characters)
     {
-        var list = RelicPoolData.SharedRelics.Where(IsShop).ToList();
+        var list = rules.Relics.SharedRelics.Where(IsShop).ToList();
         foreach (var c in characters.Distinct())
-            list.AddRange(RelicPoolData.RelicsFor(c).Where(IsShop));
+            list.AddRange(rules.Relics.RelicsFor(c).Where(IsShop));
         return list;
     }
 
-    /// <summary>Every shop relic in the game, regardless of party.</summary>
-    public static IReadOnlyList<PoolRelic> All { get; } =
-        RelicPoolData.SharedRelics
-            .Concat(Enum.GetValues<Character>().SelectMany(RelicPoolData.RelicsFor))
+    /// <summary>Every shop relic a branch has, regardless of party.</summary>
+    public static IReadOnlyList<PoolRelic> All(GameRules rules) =>
+        rules.Branch == GameBranch.Main ? MainAll : BetaAll;
+
+    private static readonly IReadOnlyList<PoolRelic> MainAll = Build(GameRules.Main);
+    private static readonly IReadOnlyList<PoolRelic> BetaAll = Build(GameRules.Beta);
+
+    /// <summary>Every branch's shop relics, deduplicated. For naming only, never for validation.</summary>
+    private static readonly IReadOnlyList<PoolRelic> AnyBranch =
+        BetaAll.Concat(MainAll).DistinctBy(r => r.Slug).ToList();
+
+    private static List<PoolRelic> Build(GameRules rules) =>
+        rules.Relics.SharedRelics
+            .Concat(rules.Characters.SelectMany(rules.Relics.RelicsFor))
             .Where(IsShop)
             .ToList();
 
     private static bool IsShop(PoolRelic r) => r.Rarity == "Shop";
 
-    public static PoolRelic? Find(string nameOrSlug)
+    /// <summary>Look a relic up in a branch by slug or type name, punctuation-insensitively.</summary>
+    public static PoolRelic? Find(GameRules rules, string nameOrSlug) => FindIn(All(rules), nameOrSlug);
+
+    private static PoolRelic? FindIn(IReadOnlyList<PoolRelic> pool, string nameOrSlug)
     {
         var needle = Normalize(nameOrSlug);
-        foreach (var r in All)
+        foreach (var r in pool)
             if (Normalize(r.Slug) == needle || Normalize(r.Name) == needle) return r;
         return null;
     }
@@ -46,7 +59,7 @@ public static class ShopRelics
     /// <summary>"belt_buckle" or "BeltBuckle" to "Belt Buckle". Unknown input is returned as given.</summary>
     public static string Display(string nameOrSlug)
     {
-        var relic = Find(nameOrSlug);
+        var relic = FindIn(AnyBranch, nameOrSlug);
         return relic is null ? nameOrSlug : TitleCase(relic.Value.Slug);
     }
 
@@ -68,12 +81,12 @@ public static class ShopRelics
     /// party has to include that character for the relic to be reachable at all, which is what
     /// makes an unreachable request worth rejecting up front rather than scanning to no answers.
     /// </summary>
-    public static Character? OwnerOf(string nameOrSlug)
+    public static Character? OwnerOf(GameRules rules, string nameOrSlug)
     {
-        var relic = Find(nameOrSlug);
+        var relic = Find(rules, nameOrSlug);
         if (relic is null) return null;
-        foreach (var c in Enum.GetValues<Character>())
-            if (RelicPoolData.RelicsFor(c).Any(r => r.Slug == relic.Value.Slug)) return c;
+        foreach (var c in rules.Characters)
+            if (rules.Relics.RelicsFor(c).Any(r => r.Slug == relic.Value.Slug)) return c;
         return null;
     }
 

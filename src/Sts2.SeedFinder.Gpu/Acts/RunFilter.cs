@@ -122,6 +122,9 @@ public struct RunFilterParams
 
     public int ActCount;
 
+    /// <summary><c>GameRules.OneDrawShuffle</c>: 1 on beta, 0 on main. See <see cref="GpuRandom.FollowShuffle"/>.</summary>
+    public int OneDrawShuffle;
+
     /// <summary>Act definitions in total, which is the stride of <see cref="RunFilterView.EventStartIndex"/>.</summary>
     public int ActDefCount;
 
@@ -307,10 +310,10 @@ public static class RunFilter
     /// The shuffle swaps positions, never consulting the values, so following a single index
     /// through the same swaps gives its final position exactly. The rng is taken by value: each
     /// criterion re-runs the same draws from the same state, and the caller advances the real
-    /// stream by the shuffle's one draw afterwards.
+    /// stream by the shuffle's cost afterwards.
     /// </summary>
-    private static int FinalPosition(GpuRandom rng, int length, int startIndex) =>
-        rng.FollowShuffle(length, startIndex);
+    private static int FinalPosition(GpuRandom rng, int length, int startIndex, int oneDraw) =>
+        rng.FollowShuffle(length, startIndex, oneDraw);
 
     /// <summary>Does this seed satisfy every boss, event and Ancient-identity criterion?</summary>
     public static bool Matches(ulong runSeed, RunFilterParams p, RunFilterView v)
@@ -336,7 +339,7 @@ public static class RunFilter
                 probe.Burn(v.ShopProbes[at + ShopDrawsBefore]);
 
                 int landed = FinalPosition(
-                    probe, v.ShopProbes[at + ShopDequeSize], v.ShopProbes[at + ShopFromIndex]);
+                    probe, v.ShopProbes[at + ShopDequeSize], v.ShopProbes[at + ShopFromIndex], p.OneDrawShuffle);
                 if (landed == v.ShopProbes[at + ShopWantPosition]) satisfied |= 1 << criterion;
             }
             if (satisfied != p.ShopAllMask) return false;
@@ -349,9 +352,9 @@ public static class RunFilter
         // is read at the top of that act's turn, so neither needs storing ahead of the other.
         var actRng = GpuRandom.Named(runSeed, p.ActNameHash);
 
-        // Shared Ancients are shuffled, then acts 2+ take a prefix each. The shuffle is burned:
-        // one draw whatever its length, and the factory turns identity off above one entry.
-        rng.Burn(1);
+        // Shared Ancients are shuffled, then acts 2+ take a prefix each. The shuffle is burned
+        // (one draw on beta, n - 1 on main), and the factory turns identity off above one entry.
+        rng.BurnShuffle(p.SharedAncientCount, p.OneDrawShuffle);
 
         // Each act's share, four bits apiece. Packed rather than kept in an array because the
         // shares are drawn for every act before generation begins, and a kernel that allocates
@@ -387,10 +390,10 @@ public static class RunFilter
                 if (from < 0) return false;
                 // Position 0 is spent by the act's Ancient (see GeneratedAct.EventOrder), so the
                 // first n events a ? room can offer are positions 1 to n.
-                int pos = FinalPosition(rng, events, from);
+                int pos = FinalPosition(rng, events, from, p.OneDrawShuffle);
                 if (pos == 0 || pos > v.EventCriteria[c * 2 + 1]) return false;
             }
-            rng.Burn(1);   // the event shuffle: one draw, however many events
+            rng.BurnShuffle(events, p.OneDrawShuffle);   // the event shuffle
 
             // 2. Weak then regular encounters, sharing the tag-repeat state; elites separately.
             int lastId = -1;

@@ -57,7 +57,11 @@ public static class GpuVerifyRelicPayload
             bool want = Satisfies(criteria, runSeed);
             if (want) matches++;
             if (want == (got[i] != 0)) continue;
-            if (!want && CapsuleMovesCurse(criteria, runSeed)) { loose++; continue; }
+            if (!want && (CapsuleMovesCurse(criteria, runSeed) || NicheCurseUnpromised(criteria, runSeed)))
+            {
+                loose++;
+                continue;
+            }
 
             disagreements++;
             if (first.Length == 0)
@@ -69,7 +73,7 @@ public static class GpuVerifyRelicPayload
             return new GpuCheck(name, false, $"{samples:N0} seeds and no matches, so the check proved nothing");
         return disagreements == 0
             ? new GpuCheck(name, true, $"{samples:N0} seeds, {matches:N0} matches, every verdict agrees"
-                                       + (loose > 0 ? $" ({loose:N0} capsule-dealt over-accepts)" : ""))
+                                       + (loose > 0 ? $" ({loose:N0} known over-accepts)" : ""))
             : new GpuCheck(name, false, $"{disagreements:N0} of {samples:N0} disagree; first: {first}");
     }
 
@@ -79,6 +83,19 @@ public static class GpuVerifyRelicPayload
         && Enumerable.Range(0, c.PlayerCount).Any(slot =>
             NeowRelicPayload.BonesRelics(runSeed, slot, c.Context)
                 .Any(r => NeowRelicPayload.ShapeOf(r.Slug) == RelicPayloadShape.Capsule));
+
+    /// <summary>
+    /// Main only: a curse is asked for and Core will not promise one, because another Neow pick
+    /// at the table could draw from the shared Niche stream first. The kernel checks only the
+    /// Niche draw itself, so it accepts these and the CPU turns them down.
+    /// </summary>
+    private static bool NicheCurseUnpromised(SearchCriteria c, ulong runSeed) =>
+        !c.Rules.BonesOnNonCombatGeneration
+        && c.NeowCriteria.Any(w => w.PayloadCurse is not null)
+        && Enumerable.Range(0, c.PlayerCount).Any(slot =>
+            NeowRelicPayload.BonesCurse(runSeed, slot, c.Context,
+                NeowRelicPayload.BonesRelics(runSeed, slot, c.Context),
+                c.Characters, c.Unlocks, c.PlayerUnlocks) is null);
 
     private static bool Satisfies(SearchCriteria c, ulong runSeed)
     {
@@ -96,7 +113,7 @@ public static class GpuVerifyRelicPayload
                         return false;
                 }
                 var got = NeowRelicPayload.ShapeOf(want.Relic.Slug) == RelicPayloadShape.Capsule
-                    ? NeowRelicPayload.Capsule(runSeed, slot, c.Characters, c.Unlocks, c.PlayerUnlocks, want.Relic.Slug)
+                    ? NeowRelicPayload.Capsule(c.Rules, runSeed, slot, c.Characters, c.Unlocks, c.PlayerUnlocks, want.Relic.Slug)
                         .Select(r => r.Slug).ToList()
                     : NeowRelicPayload.BonesRelics(runSeed, slot, c.Context).Select(r => r.Slug).ToList();
                 return want.Relics.All(got.Contains);

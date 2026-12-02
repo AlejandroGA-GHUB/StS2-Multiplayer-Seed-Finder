@@ -75,10 +75,12 @@ public sealed record ChestOffers(IReadOnlyList<IReadOnlyList<ChestSlot>> Slots)
 /// thresholds — no pity counter, no ascension term. So a chest's rarities depend on exactly one
 /// thing: how many chest picks came before it.
 ///
-/// GOOD: the award phase costs a fixed ONE draw in the ordinary case. It always runs a
-/// <c>StableShuffle</c> of the unclaimed relics, and as of v0.113 a shuffle of any length, even an
-/// empty one, spends exactly one draw seeding the stream its swaps run on (before v0.113 an empty
-/// shuffle was free). Only a contested relic (rock-paper-scissors) costs more.
+/// GOOD: the award phase costs a fixed amount in the ordinary case. It always runs a
+/// <c>StableShuffle</c> of the unclaimed relics. On beta (v0.113) a shuffle of any length, even an
+/// empty one, spends exactly one draw seeding the stream its swaps run on; on main (v0.111) an
+/// empty shuffle is free, so an uncontested chest costs nothing
+/// (<see cref="GameRules.ChestAwardShuffles"/>). Only a contested relic (rock-paper-scissors)
+/// costs more.
 ///
 /// LESS GOOD, and the reason for <see cref="ChestSlot.Candidates"/>: <c>PullFromFront</c> takes the
 /// front of the SHARED bag, and every relic anyone obtains — elite rewards, a merchant's stock,
@@ -100,20 +102,30 @@ public static class ChestRelics
     private const string Common = "Common", Uncommon = "Uncommon", Rare = "Rare";
 
     /// <summary>
-    /// Every relic a chest can offer: the shared pool's Common, Uncommon and Rare entries. A chest
-    /// draws from the SHARED bag only, so unlike shops the party's characters are irrelevant —
-    /// nobody's character pool can reach the table.
+    /// Every relic a chest can offer on a branch: the shared pool's Common, Uncommon and Rare
+    /// entries. A chest draws from the SHARED bag only, so unlike shops the party's characters
+    /// are irrelevant — nobody's character pool can reach the table.
     /// </summary>
-    public static IReadOnlyList<PoolRelic> All { get; } =
-        RelicPoolData.SharedRelics
-            .Where(r => r.Rarity is Common or Uncommon or Rare)
-            .ToList();
+    public static IReadOnlyList<PoolRelic> All(GameRules rules) =>
+        rules.Branch == GameBranch.Main ? MainAll : BetaAll;
 
-    /// <summary>Look a relic up by slug or type name, punctuation-insensitively.</summary>
-    public static PoolRelic? Find(string nameOrSlug)
+    private static readonly IReadOnlyList<PoolRelic> MainAll = Build(GameRules.Main);
+    private static readonly IReadOnlyList<PoolRelic> BetaAll = Build(GameRules.Beta);
+
+    /// <summary>Every branch's chest relics, deduplicated. For naming only.</summary>
+    private static readonly IReadOnlyList<PoolRelic> AnyBranch =
+        BetaAll.Concat(MainAll).DistinctBy(r => r.Slug).ToList();
+
+    private static List<PoolRelic> Build(GameRules rules) =>
+        rules.Relics.SharedRelics.Where(r => r.Rarity is Common or Uncommon or Rare).ToList();
+
+    /// <summary>Look a relic up in a branch by slug or type name, punctuation-insensitively.</summary>
+    public static PoolRelic? Find(GameRules rules, string nameOrSlug) => FindIn(All(rules), nameOrSlug);
+
+    private static PoolRelic? FindIn(IReadOnlyList<PoolRelic> pool, string nameOrSlug)
     {
         var needle = ShopRelics.Key(nameOrSlug);
-        foreach (var r in All)
+        foreach (var r in pool)
             if (ShopRelics.Key(r.Slug) == needle || ShopRelics.Key(r.Name) == needle) return r;
         return null;
     }
@@ -121,7 +133,7 @@ public static class ChestRelics
     /// <summary>"war_paint" to "War Paint". Unknown input is returned as given.</summary>
     public static string Display(string nameOrSlug)
     {
-        var relic = Find(nameOrSlug);
+        var relic = FindIn(AnyBranch, nameOrSlug);
         return relic is null ? nameOrSlug : ShopRelics.TitleCase(relic.Value.Slug);
     }
 
@@ -177,9 +189,10 @@ public static class ChestRelics
     /// <param name="extraPicksBefore">
     /// Treasure picks the party took before Act 1's chest — i.e. <c>?</c> rooms that resolved into
     /// treasure rooms. Each one costs a full <paramref name="playerCount"/> of draws, plus the
-    /// award shuffle's one. Pass the count seen so far to re-align a run in progress.
+    /// award shuffle's one on beta. Pass the count seen so far to re-align a run in progress.
     /// </param>
     public static ChestOffers Generate(
+        GameRules rules,
         ulong runSeed,
         int playerCount,
         IReadOnlyDictionary<string, IReadOnlyList<PoolRelic>> sharedDeques,
@@ -205,7 +218,7 @@ public static class ChestRelics
                 var available = Available(sharedDeques, rarity, taken, afterGate: false);
                 if (available.Count > 0) taken.Add(available[0].Name);
             }
-            rng.BurnShuffle();   // the award phase's StableShuffle of the unclaimed relics
+            if (rules.ChestAwardShuffles) rng.BurnShuffle();   // the award phase's StableShuffle of the unclaimed relics
         }
 
         var acts = new List<IReadOnlyList<ChestSlot>>(actCount);
@@ -227,7 +240,7 @@ public static class ChestRelics
                 // The undisturbed prediction is that the front went to this slot.
                 if (candidates.Count > 0) taken.Add(candidates[0].Name);
             }
-            rng.BurnShuffle();   // the award phase's StableShuffle of the unclaimed relics
+            if (rules.ChestAwardShuffles) rng.BurnShuffle();   // the award phase's StableShuffle of the unclaimed relics
             acts.Add(slots);
         }
         return new ChestOffers(acts);

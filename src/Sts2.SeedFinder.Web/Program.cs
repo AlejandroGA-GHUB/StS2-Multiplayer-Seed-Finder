@@ -107,15 +107,31 @@ if (app.Services.GetRequiredService<IGameAssetProvider>() is LocalGameAssetProvi
 // art and descriptions keep updating from the user's install and a stale build looks healthy.
 var installDir = GameInstall.Find(app.Configuration["Assets:GameDirectory"]);
 var release = GameInstall.ReadRelease(installDir);
-var verified = VerifiedBuild.Load();
-var drift = DriftReport.For(release, verified);
-var GameVersion = release.Version ?? verified.Version;
+
+// Steam runs main and beta builds side by side, and the page can predict either. A request that
+// names no branch gets the one installed here, and the drift check is about that install alone:
+// the other branch's build is not on this machine to be compared.
+Query.DefaultRules = release.Branch is { } installedBranch ? GameRules.For(installedBranch) : GameRules.Beta;
+var verified = VerifiedBuild.Load(Query.DefaultRules.Branch);
+var drift = DriftReport.For(release);
+
+// The version a branch's predictions are stamped with: the installed game's own when Steam has
+// that branch, otherwise the build the branch was verified against.
+string VersionOf(GameRules rules) =>
+    release.Branch == rules.Branch && release.Version is { } installed
+        ? installed
+        : VerifiedBuild.Load(rules.Branch).Version;
+var GameVersion = VersionOf(Query.DefaultRules);
 var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 
 // ---- Catalog: everything the UI needs to build its pickers, in one request ----------------
 
-app.MapGet("/api/catalog", (IGameAssetProvider assets) =>
+app.MapGet("/api/catalog", (HttpContext http, IGameAssetProvider assets) =>
 {
+    GameRules rules;
+    try { rules = Query.Rules(http.Request.Query); }
+    catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+
     string? Describe(string slug) => assets.TryGetText(slug)?.Description;
 
     RelicDto Neow(NeowRelic r, string group) => new(
@@ -160,11 +176,11 @@ app.MapGet("/api/catalog", (IGameAssetProvider assets) =>
             .OrderBy(x => x.Name)
             .ToArray();
 
-    var actContent = ActCatalog.ActNumbers.Select(act => new ActContentDto(
+    var actContent = ActCatalog.ActNumbers(rules).Select(act => new ActContentDto(
         act,
-        ActData.ByIndex[act - 1].Select(m => m.Name).ToArray(),
-        Group(ActCatalog.Bosses(act)),
-        Group(ActCatalog.Events(act), assets.TryGetEventText))).ToArray();
+        rules.Acts.ByIndex[act - 1].Select(m => m.Name).ToArray(),
+        Group(ActCatalog.Bosses(rules, act)),
+        Group(ActCatalog.Events(rules, act), assets.TryGetEventText))).ToArray();
 
     // Every Neow relic ships, each tagged with the kind of run it belongs to. Silver Crucible and
     // Winged Boots only exist solo and Massive Scroll only in co-op, and the lobby size is chosen
@@ -180,7 +196,7 @@ app.MapGet("/api/catalog", (IGameAssetProvider assets) =>
     // is still on fight 1, which is the same information without the dead end.
     // The colourless pool, which AllStar draws from. Its own list, not a sixth CardPools entry:
     // it belongs to no character and the page looks CardPools up by character name.
-    var colorlessPool = CardCatalog.Colorless().Select(card =>
+    var colorlessPool = CardCatalog.Colorless(rules).Select(card =>
     {
         var slug = CardCatalog.Slug(card.TypeName);
         var text = assets.TryGetCardText(slug);
@@ -195,16 +211,18 @@ app.MapGet("/api/catalog", (IGameAssetProvider assets) =>
 
     // What a capsule can pull and what Neow's Bones can add. A capsule reads its own player's
     // bag, which is the shared pool plus that character's, so each relic says whose it is.
-    var capsuleRelics = NeowRelicPayload.CapsuleAll.Select(r =>
+    var capsuleRelics = NeowRelicPayload.CapsuleAll(rules).Select(r =>
     {
         var text = assets.TryGetText(r.Slug);
-        var owner = Enum.GetValues<Character>()
-            .FirstOrDefault(c => RelicPoolData.RelicsFor(c).Any(x => x.Slug == r.Slug), (Character)(-1));
+        var owner = rules.Characters
+            .Where(c => rules.Relics.RelicsFor(c).Any(x => x.Slug == r.Slug))
+            .Select(c => c.ToString())
+            .FirstOrDefault();
         return new CapsuleRelicDto(
             r.Slug,
             text?.Title ?? NeowRelicPayload.Display(r.Slug),
             r.Rarity,
-            (int)owner < 0 ? null : owner.ToString(),
+            owner,
             assets.AvailableSlugs.Contains(r.Slug),
             text?.Description);
     }).ToArray();
@@ -224,9 +242,9 @@ app.MapGet("/api/catalog", (IGameAssetProvider assets) =>
             NeowRelicPayload.RelicCount(s)))
         .ToArray();
 
-    var cardPools = CardCatalog.Characters.Select(c => new CardPoolDto(
+    var cardPools = rules.Characters.Select(c => new CardPoolDto(
         c.ToString(),
-        CardCatalog.Offerable(c).Select(card =>
+        CardCatalog.Offerable(rules, c).Select(card =>
         {
             var slug = CardCatalog.Slug(card.TypeName);
             var text = assets.TryGetCardText(slug);
@@ -241,20 +259,20 @@ app.MapGet("/api/catalog", (IGameAssetProvider assets) =>
 
     // Shop relics share the relic art and text tables with Neow's, so they need no new asset
     // path. The game's own title wins over our name-splitter, which loses apostrophes.
-    var shopRelics = ShopRelics.All.Select(r =>
+    var shopRelics = ShopRelics.All(rules).Select(r =>
     {
         var text = assets.TryGetText(r.Slug);
         return new ShopRelicDto(
             r.Slug,
             text?.Title ?? ShopRelics.Display(r.Slug),
-            ShopRelics.OwnerOf(r.Slug)?.ToString(),
+            ShopRelics.OwnerOf(rules, r.Slug)?.ToString(),
             assets.AvailableSlugs.Contains(r.Slug),
             text?.Description);
     }).ToArray();
 
     // Chest relics are the shared pool's Common/Uncommon/Rare entries. No Character field: a
     // chest draws from the shared bag only, so nobody's own relic can reach one.
-    var chestRelics = ChestRelics.All.Select(r =>
+    var chestRelics = ChestRelics.All(rules).Select(r =>
     {
         var text = assets.TryGetText(r.Slug);
         return new ChestRelicDto(
@@ -304,10 +322,11 @@ app.MapGet("/api/catalog", (IGameAssetProvider assets) =>
         .ToArray();
 
     return Results.Json(new CatalogDto(
-        GameVersion,
+        VersionOf(rules),
         AppVersion.Load().Version,
         CardRewardGenerator.MaxPredictableFight,
-        drift.Warn ? drift.Message : null,
+        // Drift is about the game on this machine, so it is only news on the branch it is on.
+        drift.Warn && rules.Branch == release.Branch ? drift.Message : null,
         assets.Kind.ToString().ToLowerInvariant(),
         assets.Status,
         NeowRelics.Curses.Select(r => Neow(r, "curse")).ToArray(),
@@ -316,11 +335,11 @@ app.MapGet("/api/catalog", (IGameAssetProvider assets) =>
         ancients,
         // The slug is just the lowercased enum name, which is what the game names its
         // character-select art by, so no mapping table is needed.
-        Enum.GetNames<Character>()
+        rules.Characters.Select(c => c.ToString())
             .Select(n => new CharacterDto(n, n.ToLowerInvariant(),
                 assets.AvailableCharacterSlugs.Contains(n.ToLowerInvariant())))
             .ToArray(),
-        ActData.ByIndex[0].Select(a => a.Name).ToArray(),
+        rules.Acts.ByIndex[0].Select(a => a.Name).ToArray(),
         actContent,
         cardPools,
         shopRelics,
@@ -339,7 +358,11 @@ app.MapGet("/api/catalog", (IGameAssetProvider assets) =>
         colorlessPool,
         neowRelicPayloads,
         capsuleRelics,
-        bonesCurses), json);
+        bonesCurses,
+        rules.Slug,
+        release.Branch is { } here ? GameRules.For(here).Slug : null,
+        GameRules.All.Select(r => new GameBranchDto(
+            r.Slug, r.Label, VersionOf(r), r.Branch == release.Branch)).ToArray()), json);
 });
 
 // ---- The player's own profile --------------------------------------------------------------
@@ -351,8 +374,12 @@ app.MapGet("/api/catalog", (IGameAssetProvider assets) =>
 //
 // Also reports the run in progress, when there is one, because its lobby is exactly the set of
 // inputs a search needs and would otherwise be retyped.
-app.MapGet("/api/profile", (IConfiguration config) =>
+app.MapGet("/api/profile", (HttpContext http, IConfiguration config) =>
 {
+    GameRules rules;
+    try { rules = Query.Rules(http.Request.Query); }
+    catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+
     var configured = config["Saves:Directory"];
     var profile = ProfileReader.Read(configured);
     var run = ProfileReader.CurrentRun(configured);
@@ -380,9 +407,9 @@ app.MapGet("/api/profile", (IConfiguration config) =>
         Lobby: run is null ? null : new LobbyDto(
             run.Seed, run.Characters.ToArray(), run.Ascension, run.IsMultiplayer),
         Code: UnlockCode.Encode(profile.Unlocks),
-        SoloForcedActs: Enumerable.Range(0, ActData.ByIndex.Length)
-            .Select(i => RunGenerator.ForcedCandidate(i, profile.Unlocks, isMultiplayer: false) is var f && f >= 0
-                ? ActData.ByIndex[i][f].Name
+        SoloForcedActs: Enumerable.Range(0, rules.Acts.ByIndex.Length)
+            .Select(i => RunGenerator.ForcedCandidate(rules, i, profile.Unlocks, isMultiplayer: false) is var f && f >= 0
+                ? rules.Acts.ByIndex[i][f].Name
                 : null)
             .ToArray()), json);
 });
@@ -502,8 +529,14 @@ app.MapPost("/api/presets", async (HttpRequest req, IConfiguration config, Cance
         if (body is null || string.IsNullOrWhiteSpace(body.Name))
             return Results.BadRequest(new { error = "a preset needs a name." });
 
+        // Stamped with the version of the branch the preset is for, which the state names.
+        var presetRules = body.State.ValueKind == JsonValueKind.Object
+                          && body.State.TryGetProperty("branch", out var b) && b.ValueKind == JsonValueKind.String
+            ? GameRules.Parse(b.GetString()) ?? Query.DefaultRules
+            : Query.DefaultRules;
+
         var store = new PresetStore(config);
-        var saved = store.Save(body.Name, body.State, AppVersion.Load().Version, GameVersion);
+        var saved = store.Save(body.Name, body.State, AppVersion.Load().Version, VersionOf(presetRules));
         return Results.Json(new { preset = saved, directory = store.Directory }, json);
     }
     catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
@@ -621,7 +654,7 @@ app.MapGet("/api/explain", (HttpContext http, IConfiguration config, string seed
         var unlocks = Query.LobbyUnlocks(http.Request.Query, players, config["Saves:Directory"]);
 
         return Results.Json(Predictions.Describe(
-            canonical, players, Query.Characters(characters), null, Query.Ascension(http.Request.Query),
+            Query.Rules(http.Request.Query), canonical, players, Query.Characters(characters), null, Query.Ascension(http.Request.Query),
             unlocks.Run,
             Query.Int(http.Request.Query, "extraChests") ?? 0,
             Query.RewardPriorDraws(http.Request.Query, players, Query.Characters(characters)),
@@ -653,14 +686,15 @@ app.MapGet("/api/map", (HttpContext http, IConfiguration config, IGameAssetProvi
 
     try
     {
+        var rules = Query.Rules(http.Request.Query);
         var chars = Query.Characters(characters);
         var unlocks = Query.LobbyUnlocks(http.Request.Query, players, config["Saves:Directory"]);
         int ascension = Query.Ascension(http.Request.Query);
         bool isMultiplayer = players > 1;
         var runSeed = SeedCodec.RunSeed(canonical);
 
-        var acts = RunGenerator.SelectActs(runSeed, unlocks.Run, isMultiplayer);
-        var run = RunGenerator.GenerateRun(runSeed, unlocks.Run, isMultiplayer, chars, acts, ascension);
+        var acts = RunGenerator.SelectActs(rules, runSeed, unlocks.Run, isMultiplayer);
+        var run = RunGenerator.GenerateRun(rules, runSeed, unlocks.Run, isMultiplayer, chars, acts, ascension);
 
         var result = new List<MapActDto>();
         for (int i = 0; i < acts.Length; i++)
@@ -669,7 +703,7 @@ app.MapGet("/api/map", (HttpContext http, IConfiguration config, IGameAssetProvi
             // ascension alone, so it is read back from generation rather than recomputed.
             bool hasSecondBoss = run.Acts[i].SecondBoss is not null;
 
-            var map = ActMap.Generate(runSeed, i, acts[i], isMultiplayer, ascension, hasSecondBoss);
+            var map = ActMap.Generate(rules, runSeed, i, acts[i], isMultiplayer, ascension, hasSecondBoss);
 
             // Slugs are sent only when the install actually has that art, so the page never
             // fires a request it knows will 404 and never leaves a broken node behind. Three
@@ -811,7 +845,7 @@ app.MapGet("/api/search", async (HttpContext http, IConfiguration config) =>
             if (ct.IsCancellationRequested) break;
             found++;
             await Send("hit", Predictions.Describe(
-                hit.Seed, players, chars, hit, criteria.Ascension, criteria.Unlocks,
+                criteria.Rules, hit.Seed, players, chars, hit, criteria.Ascension, criteria.Unlocks,
                 criteria.ExtraChestPicks, criteria.RewardPriorDraws(), criteria.PlayerUnlocks,
                 criteria.Modifiers, criteria.CharacterCardPools, criteria.BonesPickSlots()));
         }

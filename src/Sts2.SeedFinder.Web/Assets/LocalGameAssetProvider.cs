@@ -380,8 +380,11 @@ public sealed partial class LocalGameAssetProvider : IGameAssetProvider
     {
         var paths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        var known = Sts2.SeedFinder.Core.Acts.ActCatalog.ActNumbers
-            .SelectMany(Sts2.SeedFinder.Core.Acts.ActCatalog.Bosses)
+        // Every branch: art is read once from whichever install is present, and either branch
+        // may be asked for.
+        var known = Sts2.SeedFinder.Core.GameRules.All
+            .SelectMany(r => Sts2.SeedFinder.Core.Acts.ActCatalog.ActNumbers(r)
+                .SelectMany(act => Sts2.SeedFinder.Core.Acts.ActCatalog.Bosses(r, act)))
             .Select(b => Sts2.SeedFinder.Core.Acts.ActCatalog.Slug(b.TypeName))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -450,8 +453,10 @@ public sealed partial class LocalGameAssetProvider : IGameAssetProvider
     {
         var paths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        var known = Sts2.SeedFinder.Core.Acts.ActCatalog.ActNumbers
-            .SelectMany(Sts2.SeedFinder.Core.Acts.ActCatalog.EventNames)
+        // Every branch, for the same reason as the bosses.
+        var known = Sts2.SeedFinder.Core.GameRules.All
+            .SelectMany(r => Sts2.SeedFinder.Core.Acts.ActCatalog.ActNumbers(r)
+                .SelectMany(act => Sts2.SeedFinder.Core.Acts.ActCatalog.EventNames(r, act)))
             .Select(Sts2.SeedFinder.Core.Acts.ActCatalog.Slug)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 

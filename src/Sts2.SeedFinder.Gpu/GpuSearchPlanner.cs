@@ -311,7 +311,7 @@ public sealed class GpuSearchPlanner : IDisposable
 
         // Each slot's own unlocks, as CardsMatch and NeowPlan read them, not the run's union.
         var pools = new GpuCardPools(
-            _engine.Accelerator, party, criteria.UnlocksBySlot(), criteria.IsMultiplayer,
+            _engine.Accelerator, criteria.Rules, party, criteria.UnlocksBySlot(), criteria.IsMultiplayer,
             criteria.CharacterCardPools);
 
         var slot = new int[n];
@@ -420,6 +420,8 @@ public sealed class GpuSearchPlanner : IDisposable
         {
             RewardsNameHash = GameHash.Deterministic(GameHash.SnakeCase("Rewards")),
             NonCombatNameHash = GameHash.Deterministic(GameHash.SnakeCase("NonCombatGeneration")),
+            OneDrawShuffle = criteria.Rules.OneDrawShuffle ? 1 : 0,
+            BonesOnNonCombat = criteria.Rules.BonesOnNonCombatGeneration ? 1 : 0,
             RareOdds = criteria.Ascension >= CardRewardGenerator.Scarcity ? 0.0149f : 0.03f,
             RarityGrowth = criteria.Ascension >= CardRewardGenerator.Scarcity ? 0.005f : 0.01f,
             PlayerCount = criteria.PlayerCount,

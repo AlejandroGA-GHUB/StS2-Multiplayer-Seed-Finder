@@ -16,9 +16,8 @@ public static class RelicPools
 {
     private const string RelicPoolNamespace = "MegaCrit.Sts2.Core.Models.RelicPools.";
 
-    public static Generated Generate(GameModels game, string gameVersion)
+    public static Generated Generate(GameModels game, string gameVersion, GameBranch branch)
     {
-        var characters = Enum.GetNames<Character>();
 
         // A character the game has and our enum does not cannot be expressed by regenerating:
         // Character is a C# enum, and every table keys off it. Say so and write nothing.
@@ -26,14 +25,12 @@ public static class RelicPools
             .Where(t => t.Name.EndsWith("RelicPool", StringComparison.Ordinal))
             .ToDictionary(t => t.Name[..^"RelicPool".Length], t => t, StringComparer.Ordinal);
 
-        foreach (var name in characters)
-            if (!poolTypes.ContainsKey(name))
-                throw new StructuralChangeException(
-                    $"this build has no {name}RelicPool, so the Character enum no longer matches the game");
-
+        // The enum spans every branch, so a branch may lack some of it (main has no Fool) and the
+        // tables then simply have no pool for that character. The reverse is a code change.
         var gamesCharacters = poolTypes.Keys
             .Where(k => k is not ("Shared" or "Deprecated" or "Event" or "Fallback"))
             .ToList();
+        var characters = Enum.GetNames<Character>().Where(poolTypes.ContainsKey).ToArray();
         var extra = gamesCharacters.Except(characters, StringComparer.Ordinal).ToList();
         if (extra.Count > 0)
             throw new StructuralChangeException(
@@ -81,18 +78,19 @@ public static class RelicPools
             if (rows.Count > 0) gates[key] = rows;
         }
 
-        var grabBagRarities = ReadGrabBagRarities(game);
+        ReadGrabBagRarities(game);
 
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var (key, relics) in pools) counts[key] = relics.Count;
         counts["EpochGates"] = gates.Values.Sum(v => v.Count);
 
-        var text = Emit(pools, gates, grabBagRarities, characters, gameVersion, counts);
+        var text = Emit(pools, gates, characters, gameVersion, branch, counts);
 
         var shopTotal = pools.Sum(p => p.Relics.Count(r => r.Rarity == "Shop"));
+        var file = $"RelicPoolData.{branch}.cs";
         return new Generated(
-            Path.Combine("Acts", "RelicPoolData.cs"), text,
-            $"Acts/RelicPoolData.cs   ({shopTotal} shop relics across {pools.Count} pools)",
+            Path.Combine("Acts", file), text,
+            $"Acts/{file,-21} ({shopTotal} shop relics across {pools.Count} pools)",
             counts);
     }
 
@@ -110,7 +108,7 @@ public static class RelicPools
         var got = ((System.Collections.IEnumerable)field.GetValue(null)!)
             .Cast<object>().Select(o => o.ToString()!).ToArray();
 
-        var known = RelicPoolData.GrabBagRarities;
+        var known = RelicTables.GrabBagRarities;
         if (got.Length != known.Length || got.Except(known, StringComparer.Ordinal).Any())
             throw new StructuralChangeException(
                 $"the relic grab bag now holds [{string.Join(", ", got)}] rather than "
@@ -132,67 +130,61 @@ public static class RelicPools
     private static string Emit(
         List<(string Key, List<(string Name, string Rarity)> Relics)> pools,
         Dictionary<string, List<(string Epoch, List<string> Relics)>> gates,
-        string[] grabBagRarities,
         string[] characters,
         string gameVersion,
+        GameBranch branch,
         IReadOnlyDictionary<string, int> counts)
     {
         var sb = new StringBuilder();
         sb.Append(Generated.Header(
-            "The ordered contents of every relic pool, with rarities and epoch gates.",
+            $"The {GameRules.For(branch).Label} branch's relic pools, in order, with rarities and epoch gates.",
             gameVersion, counts));
         sb.AppendLine();
         sb.AppendLine("namespace Sts2.SeedFinder.Core.Acts;");
         sb.AppendLine();
-        sb.AppendLine($"public enum Character {{ {string.Join(", ", characters)} }}");
-        sb.AppendLine();
-        sb.AppendLine("/// <summary>One relic as it sits in a pool, with the grab-bag rarity that buckets it.</summary>");
-        sb.AppendLine("public readonly record struct PoolRelic(string Name, string Slug, string Rarity);");
-        sb.AppendLine();
-        sb.AppendLine("public static class RelicPoolData");
+        sb.AppendLine("public static partial class RelicPoolData");
         sb.AppendLine("{");
-        sb.AppendLine("    /// <summary>Rarities a PLAYER's grab bag keeps, per RelicGrabBag._rarities. The shared");
-        sb.AppendLine("    /// bag is populated through the overload that skips this filter, so it holds every rarity.</summary>");
-        sb.AppendLine($"    public static readonly string[] GrabBagRarities = {{ {string.Join(", ", grabBagRarities.Select(Quote))} }};");
+        sb.AppendLine($"    public static RelicTables {branch} => {branch}Tables.Value;");
         sb.AppendLine();
+        sb.AppendLine($"    private static class {branch}Tables");
+        sb.AppendLine("    {");
 
         foreach (var (key, relics) in pools)
         {
             var byRarity = relics.GroupBy(r => r.Rarity)
                 .OrderBy(g => g.Key, StringComparer.Ordinal)
                 .Select(g => $"{g.Key}={g.Count()}");
-            sb.AppendLine($"    // {key}: {relics.Count} relics -> {string.Join(", ", byRarity)}");
-            sb.AppendLine($"    public static readonly PoolRelic[] {key}Relics =");
-            sb.AppendLine("    {");
+            sb.AppendLine($"        // {key}: {relics.Count} relics -> {string.Join(", ", byRarity)}");
+            sb.AppendLine($"        private static readonly PoolRelic[] {key}Relics =");
+            sb.AppendLine("        {");
             foreach (var (name, rarity) in relics)
-                sb.AppendLine($"        new({Quote(name)}, {Quote(GameHash.SnakeCase(name))}, {Quote(rarity)}),");
-            sb.AppendLine("    };");
+                sb.AppendLine($"            new({Quote(name)}, {Quote(GameHash.SnakeCase(name))}, {Quote(rarity)}),");
+            sb.AppendLine("        };");
             sb.AppendLine();
         }
 
-        sb.AppendLine("    /// <summary>Relics dropped from a pool when the named epoch is NOT revealed, by pool.");
-        sb.AppendLine("    /// Removal preserves the surviving order, which is what the deques are built from.</summary>");
-        sb.AppendLine("    public static readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, string[]>> EpochGates =");
-        sb.AppendLine("        new Dictionary<string, IReadOnlyDictionary<string, string[]>>");
-        sb.AppendLine("        {");
+        sb.AppendLine("        private static readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, string[]>> EpochGates =");
+        sb.AppendLine("            new Dictionary<string, IReadOnlyDictionary<string, string[]>>");
+        sb.AppendLine("            {");
         foreach (var (key, rows) in gates)
         {
-            sb.AppendLine($"            [{Quote(key)}] = new Dictionary<string, string[]>");
-            sb.AppendLine("            {");
+            sb.AppendLine($"                [{Quote(key)}] = new Dictionary<string, string[]>");
+            sb.AppendLine("                {");
             foreach (var (epoch, names) in rows)
-                sb.AppendLine($"                [{Quote(epoch)}] = new[] {{ {string.Join(", ", names.Select(Quote))} }},");
-            sb.AppendLine("            },");
+                sb.AppendLine($"                    [{Quote(epoch)}] = new[] {{ {string.Join(", ", names.Select(Quote))} }},");
+            sb.AppendLine("                },");
         }
-        sb.AppendLine("        };");
+        sb.AppendLine("            };");
         sb.AppendLine();
-        sb.AppendLine("    public static PoolRelic[] RelicsFor(Character c) => c switch");
-        sb.AppendLine("    {");
-        foreach (var c in characters) sb.AppendLine($"        Character.{c} => {c}Relics,");
-        sb.AppendLine($"        _ => {characters[0]}Relics,");
-        sb.AppendLine("    };");
-        sb.AppendLine();
-        sb.AppendLine("    /// <summary>The pool key EpochGates uses for a character.</summary>");
-        sb.AppendLine("    public static string PoolKey(Character c) => c.ToString();");
+        sb.AppendLine("        public static readonly RelicTables Value = new(");
+        sb.AppendLine($"            version: {Quote(gameVersion)},");
+        sb.AppendLine("            sharedRelics: SharedRelics,");
+        sb.AppendLine("            byCharacter: new Dictionary<Character, PoolRelic[]>");
+        sb.AppendLine("            {");
+        foreach (var c in characters) sb.AppendLine($"                [Character.{c}] = {c}Relics,");
+        sb.AppendLine("            },");
+        sb.AppendLine("            epochGates: EpochGates);");
+        sb.AppendLine("    }");
         sb.AppendLine("}");
         return sb.ToString();
     }

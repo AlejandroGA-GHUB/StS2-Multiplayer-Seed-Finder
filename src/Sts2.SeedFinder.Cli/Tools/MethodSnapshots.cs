@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Sts2.SeedFinder.Core;
 using System.Text.Json;
 using ICSharpCode.Decompiler;
 using ICSharpCode.Decompiler.CSharp;
@@ -22,7 +23,12 @@ namespace Sts2.SeedFinder.Cli.Tools;
 /// </summary>
 public static class MethodSnapshots
 {
-    public const string FileName = "method-snapshots.json";
+    /// <summary>
+    /// The baseline for one branch, e.g. <c>method-snapshots.beta.json</c>. Per branch because
+    /// main and beta run different builds at once, and each is held to the code it shipped with.
+    /// </summary>
+    public static string FileNameFor(GameBranch branch) =>
+        $"method-snapshots.{GameRules.For(branch).Slug}.json";
 
     /// <summary>
     /// Snapshots are hashes of decompiler output, so they are only comparable against the same
@@ -102,12 +108,12 @@ public static class MethodSnapshots
 
     // ---- taking and comparing ------------------------------------------------------------
 
-    public static SnapshotFile Take(string assemblyPath, string gameVersion)
+    public static SnapshotFile Take(string assemblyPath, string gameVersion, GameBranch branch)
     {
         var decompiler = CreateDecompiler(assemblyPath);
         var methods = new Dictionary<string, Snapshot>(StringComparer.Ordinal);
 
-        foreach (var mirror in MirrorMap.All)
+        foreach (var mirror in MirrorMap.On(branch))
         {
             var key = $"{mirror.GameType}.{mirror.Method}";
             var code = Decompile(decompiler, mirror);
@@ -123,9 +129,11 @@ public static class MethodSnapshots
         return new SnapshotFile(gameVersion, DecompilerVersion, methods);
     }
 
-    public static SnapshotFile? Load(string? directory = null)
+    /// <summary>The branch's baseline, or null when there is none or the branch is unknown.</summary>
+    public static SnapshotFile? Load(GameBranch? branch, string? directory = null)
     {
-        var path = Path.Combine(directory ?? AppContext.BaseDirectory, FileName);
+        if (branch is not { } b) return null;
+        var path = Path.Combine(directory ?? AppContext.BaseDirectory, FileNameFor(b));
         try
         {
             return JsonSerializer.Deserialize<SnapshotFile>(File.ReadAllText(path),
@@ -152,21 +160,22 @@ public static class MethodSnapshots
     public sealed record Comparison(
         IReadOnlyList<Mirror> Changed, IReadOnlyList<Mirror> Missing, string? Incomparable);
 
-    public static Comparison Compare(string assemblyPath, string gameVersion, SnapshotFile? baseline)
+    public static Comparison Compare(
+        string assemblyPath, string gameVersion, SnapshotFile? baseline, GameBranch? branch)
     {
-        if (baseline is null)
-            return new Comparison([], [], $"no {FileName} to compare against");
+        if (baseline is null || branch is not { } b)
+            return new Comparison([], [], "no baseline for this branch to compare against");
 
         if (!string.Equals(baseline.DecompilerVersion, DecompilerVersion, StringComparison.Ordinal))
             return new Comparison([], [],
-                $"{FileName} was taken with decompiler {baseline.DecompilerVersion}, this build has "
+                $"the baseline was taken with decompiler {baseline.DecompilerVersion}, this build has "
                 + $"{DecompilerVersion}. Re-baseline on a known-good game build before trusting it.");
 
-        var now = Take(assemblyPath, gameVersion);
+        var now = Take(assemblyPath, gameVersion, b);
         var changed = new List<Mirror>();
         var missing = new List<Mirror>();
 
-        foreach (var mirror in MirrorMap.All)
+        foreach (var mirror in MirrorMap.On(b))
         {
             var key = $"{mirror.GameType}.{mirror.Method}";
             if (!now.Methods.TryGetValue(key, out var current)) continue;

@@ -14,6 +14,16 @@ public struct RelicPayloadParams
     public ulong UpFrontNameHash;
     public ulong RewardsNameHash;
     public ulong NonCombatNameHash;
+
+    /// <summary>The run's Niche stream, which main's Bones curse is drawn from.</summary>
+    public ulong NicheNameHash;
+
+    /// <summary><c>GameRules.OneDrawShuffle</c>: 1 on beta, 0 on main.</summary>
+    public int OneDrawShuffle;
+
+    /// <summary><c>GameRules.BonesOnNonCombatGeneration</c>: 1 on beta, 0 on main.</summary>
+    public int BonesOnNonCombat;
+
     public int ProbeCount;
 
     /// <summary>One bit per thing asked; a seed passes when every bit is set.</summary>
@@ -38,13 +48,17 @@ public readonly struct RelicPayloadView
 /// somewhere in front of the number of R rolls: the first R pull takes position 0, the second
 /// position 1. Where it ends is found by following its index through the shuffle's swaps, as the
 /// shop probes do, after burning every shuffle ahead of it.</item>
-/// <item><b>Neow's Bones.</b> Follow the wanted relic's index through the NonCombatGeneration
-/// shuffle of that player's Bones list; dealt means it ends at 0 or 1.</item>
-/// <item><b>Curse.</b> The next NonCombatGeneration draw after the shuffle and after what the
-/// two dealt relics draw from it when claimed. Kaleidoscope (2) and Phial Holster (4) are
+/// <item><b>Neow's Bones.</b> Follow the wanted relic's index through the shuffle of that
+/// player's Bones list (NonCombatGeneration on beta, Rewards on main); dealt means it ends at 0
+/// or 1.</item>
+/// <item><b>Curse, beta.</b> The next NonCombatGeneration draw after the shuffle and after what
+/// the two dealt relics draw from it when claimed. Kaleidoscope (2) and Phial Holster (4) are
 /// followed through the shuffle and priced exactly. A dealt capsule may add one draw per pull,
 /// for War Paint or Whetstone, which this stage does not resolve, so every offset it allows is
 /// tried: that over-accepts, and the CPU re-checks every candidate.</item>
+/// <item><b>Curse, main.</b> One draw off the run's Niche stream. Whether that draw is still
+/// first when the player resolves Neow depends on everyone's offer, which this stage does not
+/// build, so it can only over-accept: the CPU re-checks every candidate.</item>
 /// </list>
 ///
 /// Probes for "any player" set the same bit from several slots, so they are alternatives, and
@@ -86,14 +100,23 @@ public static class RelicPayloadFilter
 
             if (kind == KindCurse)
             {
-                if (CurseMatches(slotSeed, p, v, at)) satisfied |= bit;
+                // Main: one draw off the run's Niche stream. Whether it is still the first draw
+                // when this player resolves Neow depends on the whole table's offers, which this
+                // stage does not build, so it over-accepts and the CPU re-checks.
+                if (p.BonesOnNonCombat == 0)
+                {
+                    var niche = GpuRandom.Named(runSeed, p.NicheNameHash);
+                    if (niche.NextInt(0, v.Probes[at + FldPool]) == v.Probes[at + FldIndex]) satisfied |= bit;
+                }
+                else if (CurseMatches(slotSeed, p, v, at)) satisfied |= bit;
                 continue;
             }
 
             if (kind == KindBones)
             {
-                var nonCombat = GpuRandom.Named(slotSeed, p.NonCombatNameHash);
-                if (nonCombat.FollowShuffle(v.Probes[at + FldLength], v.Probes[at + FldIndex]) < 2)
+                var stream = GpuRandom.Named(
+                    slotSeed, p.BonesOnNonCombat != 0 ? p.NonCombatNameHash : p.RewardsNameHash);
+                if (stream.FollowShuffle(v.Probes[at + FldLength], v.Probes[at + FldIndex], p.OneDrawShuffle) < 2)
                     satisfied |= bit;
                 continue;
             }
@@ -114,14 +137,14 @@ public static class RelicPayloadFilter
 
             var upFront = GpuRandom.Named(runSeed, p.UpFrontNameHash);
             upFront.Burn(v.Probes[at + FldDrawsBefore]);
-            if (upFront.FollowShuffle(v.Probes[at + FldDequeSize], v.Probes[at + FldFrom]) < hits)
+            if (upFront.FollowShuffle(v.Probes[at + FldDequeSize], v.Probes[at + FldFrom], p.OneDrawShuffle) < hits)
                 satisfied |= bit;
         }
         return satisfied == p.AllMask;
     }
 
     /// <summary>
-    /// Whether the Bones curse can be the wanted one: the shuffle, with the four relics that can
+    /// Beta only. Whether the Bones curse can be the wanted one: the shuffle, with the four relics that can
     /// move the curse followed through it at once, then the curse draw at each offset the dealt
     /// ones allow.
     /// </summary>
@@ -174,7 +197,7 @@ public static class RelicPayloadFilterFactory
         {
             if (!deques.TryGetValue(rarity, out var all))
                 deques[rarity] = all = RunGenerator.PlayerDeques(
-                    criteria.Characters, criteria.Unlocks, criteria.PlayerUnlocks, rarity);
+                    criteria.Rules, criteria.Characters, criteria.Unlocks, criteria.PlayerUnlocks, rarity);
             return all[slot];
         }
 
@@ -272,6 +295,9 @@ public static class RelicPayloadFilterFactory
             UpFrontNameHash = GameHash.Deterministic(GameHash.SnakeCase("UpFront")),
             RewardsNameHash = GameHash.Deterministic(GameHash.SnakeCase("Rewards")),
             NonCombatNameHash = GameHash.Deterministic(GameHash.SnakeCase("NonCombatGeneration")),
+            NicheNameHash = GameHash.Deterministic(GameHash.SnakeCase("Niche")),
+            OneDrawShuffle = criteria.Rules.OneDrawShuffle ? 1 : 0,
+            BonesOnNonCombat = criteria.Rules.BonesOnNonCombatGeneration ? 1 : 0,
             ProbeCount = ordered.Length / RelicPayloadFilter.Stride,
             AllMask = bits == 31 ? int.MaxValue : (1 << bits) - 1,
         };

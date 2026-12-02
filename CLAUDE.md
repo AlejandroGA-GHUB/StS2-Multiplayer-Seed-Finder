@@ -98,6 +98,28 @@ rules, and the Fool (6th character, appended LAST in `ModelDb.AllCharacters`). O
 `--verify` against a live A10 Fool run (`JKWWTCCLEL3H`, maps included) all pass. Blitz and Dread
 runs are not predicted: Blitz has its own map, shops and odds.
 
+**Beta moved to v0.114.0** (2026-12-01) with no draw-order change for Standard runs: a Fool
+rebalance (tables only, via `--refresh`), and chest code that only differs for Blitz, a first-ever
+run (Gorget), and Silver Crucible, whose owner's first chest now skips its roll entirely. That last
+one is NOT modelled; see *Treasure chests* in `docs/GAME_MECHANICS.md`. Oracle 16/16, `--gpu-verify`
+both branches, and `--verify-history` passes, with every vanilla solo v0.113.1 and v0.114.0 run
+matching.
+
+**Both Steam branches, one build** (2026-11-18): main v0.111.1 and beta v0.113.0 (now v0.114.0), picked per
+request (`?branch=`, `--branch`, the two buttons above the Lobby; default is the branch Steam has
+installed, read from `appmanifest_2868840.acf`'s `BetaKey` by `GameInstall.Branch`). Everything a
+branch changes is one `GameRules` (`Core/GameRules.cs`): its generated tables (`ActData.Main/Beta`,
+`RelicPoolData.*`, `CardPoolData.*`) and four draw-order flags (`OneDrawShuffle`,
+`ChestAwardShuffles`, `BonesOnNonCombatGeneration`, `NewMapRules`). It rides on
+`NeowContext.Rules`, so every search carries one; there are no global tables left. Caches key on
+the branch, the GPU takes the flags as ints, and baselines are per branch
+(`baselines/*.{main,beta}.json`). Main's Bones curse comes off the run's shared Niche stream, so it
+is promised only when certainly first (`CurseIsCertainOnNiche`, and `MovesCurse` validation). The
+Oracle, `--refresh`, `--doctor` and `repair.bat` can only check the branch Steam has installed;
+`--gpu-verify` runs both, and `--verify-history` picks each run's branch from its build. Verified
+2026-11-18 with Steam on main: Oracle 16/16, `--doctor` all OK, `--gpu-verify` both branches, and
+`--verify-history` 19/19 (v0.109/v0.111 runs through main, the v0.113.0 run through beta).
+
 **Acts 1–3 complete, and confirmed in play.** Neow's *full* offer — the curse-branch relic
 and both positive options — per player slot. Acts 2/3 generation is verified against a real
 singleplayer run save; all 7 Ancients' relic offers are oracle-verified. The user has since
@@ -209,7 +231,9 @@ dotnet run -c Release --project src\Sts2.SeedFinder.Cli -- --verify-history --ve
 ```
 
 **Run the Oracle after any change to Core, and after every game patch.** It loads the real
-`sts2.dll` and asserts our port still matches. As of v0.113.0 all 16 checks pass.
+`sts2.dll` and asserts our port still matches, for the branch Steam has installed (`--branch`
+forces one). All 16 pass on main v0.111.1 and beta v0.113.0 and v0.114.0; beta rules against main fail six,
+which is the Oracle telling the branches apart.
 
 **Run `--verify` after any change to `Core/Acts/` or `Core/Map/`.** It checks the act/boss/Ancient
 chain against a save the game itself wrote, and diffs each act map node-for-node against the
@@ -244,6 +268,7 @@ working from memory. Each of these records something that was got wrong at least
 | `Core/Acts/` shop relics | *Shops: the third relic slot IS predictable* |
 | `Core/Acts/ChestRelics.cs` | *Treasure chests* |
 | `Core/Map/` | *Act maps* — the own-rng property, the three forced rows, and the three traps |
+| `Core/GameRules.cs`, anything branch-specific | *Two branches at once* |
 | `Core/Modifiers/` | *Custom run modifiers* — why the enum order is load-bearing, and what a modifier does to Neow and to the Rewards stream |
 | `Core/Cards/` | *Card rewards, fights 1 and 2* (the mechanics; the cap is now `MaxPredictableFight` = 3) |
 | `Core/Cards/NeowCardPayload.cs` | *The Neow chain*, payload section: why a payload is one draw per card, and why none of them unlocks a fight-1 rare |
@@ -260,7 +285,7 @@ Other documents: `docs/plan.md` (open queue, what shipped, and the reasoning beh
 accelerator), `docs/VERIFICATION.md` (what each harness proves), `docs/PATCH_RECOVERY.md`
 (what a user does after a patch).
 
-## Game facts (derived by decompiling v0.109.1; port re-confirmed against v0.113.0 by the Oracle)
+## Game facts (derived by decompiling v0.109.1; port re-confirmed against v0.114.0 by the Oracle)
 
 Install: `C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2\`
 Game logic: `data_sts2_windows_x86_64\sts2.dll` — 9.6 MB, **.NET 9, unobfuscated**.

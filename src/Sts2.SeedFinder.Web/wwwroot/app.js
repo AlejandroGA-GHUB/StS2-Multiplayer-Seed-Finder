@@ -31,6 +31,10 @@ let lastQuery = null;
  */
 function defaultState() {
   return {
+    // The Steam branch predicted for, 'main' or 'beta'. Null until the catalog says which one
+    // this machine has installed, which is the default. Not reset by Clear: it says which game
+    // you play, not what you are looking for.
+    branch: null,
     players: 2, characters: ['Ironclad', 'Silent'], act1: 'any', ascension: 0,
     // Neow requirements, one per row: { relic, require, cards }. A list for the same reason
     // the Ancients are one, each row carrying its own slot rule. `cards` is only ever filled
@@ -1775,7 +1779,13 @@ function svgEl(tag, attrs) {
  * The query parameters that describe the LOBBY rather than the criteria: what a seed is
  * generated for, as opposed to what it was filtered on.
  */
-const LOBBY_PARAMS = ['players', 'characters', 'ascension', 'epochs', 'unlocks'];
+const LOBBY_PARAMS = ['branch', 'players', 'characters', 'ascension', 'epochs', 'unlocks'];
+
+/** Adds the branch to a request, so the server predicts the game the page is set to. */
+function withBranch(q) {
+  if (state.branch) q.set('branch', state.branch);
+  return q;
+}
 
 /**
  * The lobby a set of results was produced for, taken from the query that produced them.
@@ -1794,7 +1804,7 @@ function lobbyOf(queryText) {
 
 /** The lobby as the panel currently describes it, for a map opened with no result behind it. */
 function currentLobby() {
-  const q = new URLSearchParams({ players: state.players });
+  const q = withBranch(new URLSearchParams({ players: state.players }));
   if (charactersReady()) q.set('characters', state.characters.join(','));
   if (state.ascension > 0) q.set('ascension', state.ascension);
   // Act SELECTION depends on unlock state, so the lobby has to come along or a partly unlocked
@@ -2125,6 +2135,8 @@ function reportBody() {
   lines.push(
     `**Tool** ${f.toolVersion}`,
     `**Game** ${f.gameVersion} (verified against ${f.verifiedVersion}, drift ${f.drift})`,
+    `**Branch** predicting ${state.branch ?? 'the installed branch'}`
+      + (catalog?.installedBranch ? `, Steam has ${catalog.installedBranch} installed` : ''),
     `**Mods** ${f.hasMods ? 'a mods folder is present' : 'none detected'}`,
     `**Engine** ${f.engine}${f.device && f.device !== '-' ? ` (${f.device})` : ''}`,
     `**Profile** ${f.profileFound
@@ -3725,7 +3737,7 @@ function renderHit(hit, position = null) {
 // ---- Search --------------------------------------------------------------------------------
 
 function buildQuery() {
-  const q = new URLSearchParams();
+  const q = withBranch(new URLSearchParams());
   q.set('players', state.players);
   if (charactersReady()) q.set('characters', state.characters.join(','));
   if (state.act1 !== 'any') q.set('act1', state.act1);
@@ -3918,7 +3930,7 @@ async function loadCurrentRun() {
 
   let p;
   try {
-    p = await (await fetch('/api/profile')).json();
+    p = await (await fetch('/api/profile?' + withBranch(new URLSearchParams()))).json();
   } catch {
     setBusy(false, 'Could not reach the local server.');
     btn.disabled = false;
@@ -4519,7 +4531,7 @@ async function inspect() {
   if (!seed) return;
   stopSearch('');
 
-  const q = new URLSearchParams({ seed, players: state.players });
+  const q = withBranch(new URLSearchParams({ seed, players: state.players }));
   if (charactersReady()) q.set('characters', state.characters.join(','));
   if (state.ascension > 0) q.set('ascension', state.ascension);
   // Inspecting a seed reads the same lobby a search would have run against, imports included.
@@ -4560,8 +4572,18 @@ $('#inspectSeed').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault()
 
 // ---- Boot ----------------------------------------------------------------------------------
 
-(async function boot() {
-  catalog = await (await fetch('/api/catalog')).json();
+/**
+ * Fetches one branch's catalog and files everything in it. The pickers all read `catalog`, so
+ * after this a redraw shows that branch's characters, cards, relics, events and bosses.
+ *
+ * Nothing filed here is cleared first. The indexes hold art and names keyed by slug, which are
+ * the install's rather than the branch's, so an entry only the other branch uses is harmless.
+ */
+async function loadCatalog(branch) {
+  const q = new URLSearchParams();
+  if (branch) q.set('branch', branch);
+  catalog = await (await fetch('/api/catalog?' + q)).json();
+  state.branch = catalog.branch;
 
   const note = (r, kind = 'relic') => {
     if (r.hasArt) artIndex.set(key(kind, r.slug), true);
@@ -4622,17 +4644,79 @@ $('#inspectSeed').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault()
 
   // A patched or modded game produces output that still looks plausible and is no longer true.
   // It goes at the top of the results rather than in a tooltip, because it is the one failure
-  // mode a user has no way of noticing on their own.
-  if (catalog.driftWarning) {
-    const box = $('#drift');
-    box.hidden = false;
-    for (const line of catalog.driftWarning.split('\n')) box.appendChild(el('div', null, line));
-  }
+  // mode a user has no way of noticing on their own. Only sent for the installed branch, since
+  // the other branch's build is not on this machine to drift.
+  const box = $('#drift');
+  box.replaceChildren();
+  box.hidden = !catalog.driftWarning;
+  for (const line of (catalog.driftWarning ?? '').split('\n').filter(Boolean))
+    box.appendChild(el('div', null, line));
 
-  // The server already generates against whatever the local profile says, so this is only to
-  // put that on screen. A partial unlock is worth stating unprompted: it changes the answers,
-  // and a user who does not know we read it has no reason to trust them.
-  fetch('/api/profile').then(r => r.json()).then(p => {
+  renderBranch();
+}
+
+/** The two branch buttons, each with the build it predicts under its name. */
+function renderBranch() {
+  const box = $('#branch');
+  box.replaceChildren();
+  for (const b of catalog.branches ?? []) {
+    const btn = el('button');
+    btn.type = 'button';
+    btn.setAttribute('aria-pressed', String(b.slug === state.branch));
+    btn.title = b.installed
+      ? `Predict for ${b.label} ${b.version}, the branch Steam has installed`
+      : `Predict for ${b.label} ${b.version}. Steam has the other branch installed, so art and text come from that one`;
+    btn.appendChild(el('span', null, b.label));
+    btn.appendChild(el('span', 'branch-ver', b.version + (b.installed ? ' (installed)' : '')));
+    btn.onclick = () => switchBranch(b.slug);
+    box.appendChild(btn);
+  }
+}
+
+/**
+ * Points the whole page at another branch: its catalog, its forced solo acts, and every panel
+ * redrawn. Whatever the new branch cannot offer (the Fool on main, a card only the beta has) is
+ * dropped by the panels, as a preset load does, and the status line says how much went.
+ */
+async function switchBranch(slug) {
+  if (slug === state.branch) return;
+  stopSearch('');
+  const asked = countCriteria(state);
+  try {
+    await loadCatalog(slug);
+  } catch {
+    setBusy(false, 'Could not reach the local server.');
+    return;
+  }
+  dropUnknownCharacters();
+  loadProfile();
+  renderCriteria();
+  const lost = asked - countCriteria(state);
+  const b = catalog.branches.find(x => x.slug === state.branch);
+  setBusy(false, `Predicting for ${b.label} (${b.version}).`
+    + (lost > 0
+      ? ` ${lost} ${lost === 1 ? 'criterion' : 'criteria'} did not exist on this branch and ${lost === 1 ? 'was' : 'were'} dropped.`
+      : ''));
+}
+
+/**
+ * Blanks any player slot or CharacterCards tickbox naming a character this branch lacks, so the
+ * picker asks again rather than showing a choice it cannot make.
+ */
+function dropUnknownCharacters() {
+  const known = new Set(catalog.characters.map(c => c.name));
+  state.characters = state.characters.map(c => (known.has(c) ? c : ''));
+  state.charCards = (state.charCards ?? []).filter(c => known.has(c));
+}
+
+/**
+ * Reads the local profile for the selected branch. The server already generates against it, so
+ * this is only to put it on screen, plus the act a solo run is handed, which is per branch.
+ */
+function loadProfile() {
+  // A partial unlock is worth stating unprompted: it changes the answers, and a user who does
+  // not know we read it has no reason to trust them.
+  fetch('/api/profile?' + withBranch(new URLSearchParams())).then(r => r.json()).then(p => {
     myProfile = p;
     renderEpochSlots();
     // The forced solo map is only known once the profile has been read.
@@ -4646,7 +4730,12 @@ $('#inspectSeed').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault()
       ? ' · save: all unlocked'
       : ` · save: ${p.revealedEpochs}/${p.totalEpochs} epochs`;
   }).catch(() => {});
+}
 
+(async function boot() {
+  // No branch asked for: the server answers with the one Steam has installed.
+  await loadCatalog(null);
+  loadProfile();
   renderCriteria();
 })();
 
@@ -4696,7 +4785,7 @@ function renderCriteria() {
  */
 function resetAll() {
   stopSearch('');
-  state = defaultState();
+  state = { ...defaultState(), branch: state.branch };
 
   $('#results').value = '25';
   $('#count').value = '5000000';
@@ -4875,10 +4964,23 @@ async function loadPreset(name) {
   }
 
   stopSearch('');
-  state = { ...defaultState(), ...(preset.state ?? {}) };
+  // A preset from before branches existed names none, and keeps whichever one is selected.
+  state = { ...defaultState(), branch: state.branch, ...(preset.state ?? {}) };
+  if (!catalog.branches.some(b => b.slug === state.branch)) state.branch = catalog.branch;
 
   // What the preset asked for, before the panels get a chance to drop anything.
   const asked = countCriteria(state);
+  if (state.branch !== catalog.branch) {
+    try {
+      await loadCatalog(state.branch);
+    } catch {
+      state.branch = catalog.branch;
+      setBusy(false, 'Could not reach the local server.');
+      return;
+    }
+    loadProfile();
+  }
+  dropUnknownCharacters();
   renderCriteria();
   const kept = countCriteria(state);
 

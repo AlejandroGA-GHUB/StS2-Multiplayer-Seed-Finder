@@ -132,6 +132,7 @@ public static class CardRewardGenerator
     /// for every Neow option except the handful in <see cref="NeowRewardDrawCost"/>.
     /// </param>
     public static FirstFightReward FirstFight(
+        GameRules rules,
         ulong runSeed,
         int playerSlotIndex,
         Character character,
@@ -140,7 +141,7 @@ public static class CardRewardGenerator
         int priorDraws = 0,
         bool isMultiplayer = true,
         IReadOnlyList<Character>? addedCharacters = null) =>
-        Hallway(runSeed, playerSlotIndex, character, 1, ascension, unlocks, priorDraws,
+        Hallway(rules, runSeed, playerSlotIndex, character, 1, ascension, unlocks, priorDraws,
                 isMultiplayer, addedCharacters).Fights[0];
 
     /// <summary>
@@ -165,6 +166,7 @@ public static class CardRewardGenerator
     /// card fight 1 showed.
     /// </summary>
     public static HallwayRewards Hallway(
+        GameRules rules,
         ulong runSeed,
         int playerSlotIndex,
         Character character,
@@ -183,7 +185,7 @@ public static class CardRewardGenerator
         // A CharacterCards tickbox unions another character's pool into every reward flagged
         // IsCardReward, and CardReward sets that flag in its own constructor, so these rewards
         // see the longer pool. The rarity roll is unaffected, but the pick inside it is not.
-        var pool = PoolFor(character, unlocks, isMultiplayer, addedCharacters);
+        var pool = PoolFor(rules, character, unlocks, isMultiplayer, addedCharacters);
         var index = PoolIndex.For(pool);
         var results = new List<FirstFightReward>(fights);
 
@@ -270,6 +272,7 @@ public static class CardRewardGenerator
     /// because <c>CardReward</c>'s constructor adds the <c>IsCardReward</c> flag that hook needs.
     /// </summary>
     public static RewardCard[][] DraftRewards(
+        GameRules rules,
         ulong runSeed,
         int playerSlotIndex,
         Character character,
@@ -282,7 +285,7 @@ public static class CardRewardGenerator
         var rng = RewardsRng(runSeed, playerSlotIndex);
         Burn(rng, priorDraws);
 
-        var pool = PoolFor(character, unlocks, isMultiplayer, addedCharacters);
+        var pool = PoolFor(rules, character, unlocks, isMultiplayer, addedCharacters);
         var index = PoolIndex.For(pool);
 
         var rewards = new RewardCard[DraftRewardCount][];
@@ -572,18 +575,19 @@ public static class CardRewardGenerator
     /// because the hook unions pool INSTANCES and theirs is already there.
     /// </param>
     public static CardEntry[] PoolFor(
-        Character character, UnlockState? unlocks = null, bool isMultiplayer = true,
+        GameRules rules, Character character, UnlockState? unlocks = null, bool isMultiplayer = true,
         IReadOnlyList<Character>? addedCharacters = null)
     {
         int added = addedCharacters is { Count: > 0 } a ? CharacterCardsModifier.Mask(a) : 0;
 
         var cache = _pools ??=
-            new PoolCache?[Enum.GetValues<Character>().Length * 2 * AddedPoolCombinations];
-        int slot = (((int)character * 2) + (isMultiplayer ? 1 : 0)) * AddedPoolCombinations + added;
+            new PoolCache?[Branches * CharacterCount * 2 * AddedPoolCombinations];
+        int slot = ((((int)rules.Branch * CharacterCount + (int)character) * 2) + (isMultiplayer ? 1 : 0))
+                   * AddedPoolCombinations + added;
 
         if (cache[slot] is { } hit && ReferenceEquals(hit.Unlocks, unlocks)) return hit.Pool;
 
-        var built = BuildPool(character, unlocks, isMultiplayer);
+        var built = BuildPool(rules, character, unlocks, isMultiplayer);
 
         // CharacterCards appends whole pools rather than merging them, because the game's
         // GetPossibleCards is CardPools.SelectMany(p => p.GetUnlockedCards(...)): one pool after
@@ -597,7 +601,7 @@ public static class CardRewardGenerator
         {
             var parts = new List<CardEntry>(built);
             foreach (var extra in addedCharacters!)
-                parts.AddRange(BuildPool(extra, unlocks, isMultiplayer));
+                parts.AddRange(BuildPool(rules, extra, unlocks, isMultiplayer));
             built = parts.ToArray();
         }
 
@@ -614,14 +618,14 @@ public static class CardRewardGenerator
     /// varies on is the unlock state.
     /// </summary>
     public static CardEntry[] ColorlessPool(
-        UnlockState? unlocks = null, bool isMultiplayer = true)
+        GameRules rules, UnlockState? unlocks = null, bool isMultiplayer = true)
     {
-        var cache = _colorless ??= new PoolCache?[2];
-        int slot = isMultiplayer ? 1 : 0;
+        var cache = _colorless ??= new PoolCache?[Branches * 2];
+        int slot = (int)rules.Branch * 2 + (isMultiplayer ? 1 : 0);
 
         if (cache[slot] is { } hit && ReferenceEquals(hit.Unlocks, unlocks)) return hit.Pool;
 
-        var built = BuildPool(CardPoolData.Colorless, "Colorless", unlocks, isMultiplayer);
+        var built = BuildPool(rules.Cards, rules.Cards.Colorless, "Colorless", unlocks, isMultiplayer);
         cache[slot] = new PoolCache(unlocks, built);
         return built;
     }
@@ -640,34 +644,37 @@ public static class CardRewardGenerator
     /// same set today, but the game's rule is the exclusion.
     /// </summary>
     public static CardEntry[] OfferablePool(
-        Character character, UnlockState? unlocks = null, bool isMultiplayer = true)
+        GameRules rules, Character character, UnlockState? unlocks = null, bool isMultiplayer = true)
     {
-        var cache = _offerable ??= new PoolCache?[Enum.GetValues<Character>().Length * 2];
-        int slot = ((int)character * 2) + (isMultiplayer ? 1 : 0);
+        var cache = _offerable ??= new PoolCache?[Branches * CharacterCount * 2];
+        int slot = (((int)rules.Branch * CharacterCount + (int)character) * 2) + (isMultiplayer ? 1 : 0);
 
         if (cache[slot] is { } hit && ReferenceEquals(hit.Unlocks, unlocks)) return hit.Pool;
 
-        var built = Uniform(PoolFor(character, unlocks, isMultiplayer));
+        var built = Uniform(PoolFor(rules, character, unlocks, isMultiplayer));
         cache[slot] = new PoolCache(unlocks, built);
         return built;
     }
 
     /// <summary>The same for the colourless pool, which All Star draws from.</summary>
     public static CardEntry[] OfferableColorlessPool(
-        UnlockState? unlocks = null, bool isMultiplayer = true)
+        GameRules rules, UnlockState? unlocks = null, bool isMultiplayer = true)
     {
-        var cache = _offerableColorless ??= new PoolCache?[2];
-        int slot = isMultiplayer ? 1 : 0;
+        var cache = _offerableColorless ??= new PoolCache?[Branches * 2];
+        int slot = (int)rules.Branch * 2 + (isMultiplayer ? 1 : 0);
 
         if (cache[slot] is { } hit && ReferenceEquals(hit.Unlocks, unlocks)) return hit.Pool;
 
-        var built = Uniform(ColorlessPool(unlocks, isMultiplayer));
+        var built = Uniform(ColorlessPool(rules, unlocks, isMultiplayer));
         cache[slot] = new PoolCache(unlocks, built);
         return built;
     }
 
     private static CardEntry[] Uniform(CardEntry[] pool) =>
         pool.Where(c => c.Rarity != CardRarity.Basic && c.Rarity != CardRarity.Ancient).ToArray();
+
+    private static readonly int Branches = Enum.GetValues<GameBranch>().Length;
+    private static readonly int CharacterCount = Enum.GetValues<Character>().Length;
 
     [ThreadStatic] private static PoolCache?[]? _offerable;
     [ThreadStatic] private static PoolCache?[]? _offerableColorless;
@@ -679,22 +686,22 @@ public static class CardRewardGenerator
     /// Both directions are what <c>CardFactory.FilterForPlayerCount</c> does.
     /// </summary>
     private static CardEntry[] BuildPool(
-        Character character, UnlockState? unlocks, bool isMultiplayer) =>
-        BuildPool(CardPoolData.For(character), character.ToString(), unlocks, isMultiplayer);
+        GameRules rules, Character character, UnlockState? unlocks, bool isMultiplayer) =>
+        BuildPool(rules.Cards, rules.Cards.For(character), character.ToString(), unlocks, isMultiplayer);
 
     /// <summary>
     /// The same filtering for any named pool, so the colourless one cannot drift from the
     /// character ones. <paramref name="gateKey"/> is the key into
-    /// <see cref="CardPoolData.EpochGates"/>, which is the pool's own name rather than a
+    /// <see cref="CardTables.EpochGates"/>, which is the pool's own name rather than a
     /// character: the colourless pool has five epoch gates of its own.
     /// </summary>
     private static CardEntry[] BuildPool(
-        CardEntry[] source, string gateKey, UnlockState? unlocks, bool isMultiplayer)
+        CardTables tables, CardEntry[] source, string gateKey, UnlockState? unlocks, bool isMultiplayer)
     {
         var pool = source.AsEnumerable();
 
         if (unlocks is not null &&
-            CardPoolData.EpochGates.TryGetValue(gateKey, out var gates))
+            tables.EpochGates.TryGetValue(gateKey, out var gates))
         {
             var locked = new HashSet<string>();
             foreach (var (epoch, cards) in gates)

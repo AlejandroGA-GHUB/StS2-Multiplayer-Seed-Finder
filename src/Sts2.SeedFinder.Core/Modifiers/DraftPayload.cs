@@ -33,6 +33,7 @@ public static class DraftPayload
     /// cannot.
     /// </summary>
     public static RewardCard[][] Predict(
+        GameRules rules,
         ulong runSeed,
         int playerSlotIndex,
         Character character,
@@ -42,7 +43,7 @@ public static class DraftPayload
         int priorRewardDraws = 0,
         IReadOnlyList<Character>? addedCharacters = null) =>
         CardRewardGenerator.DraftRewards(
-            runSeed, playerSlotIndex, character, ascension, unlocks, priorRewardDraws,
+            rules, runSeed, playerSlotIndex, character, ascension, unlocks, priorRewardDraws,
             isMultiplayer, addedCharacters);
 
     /// <summary>

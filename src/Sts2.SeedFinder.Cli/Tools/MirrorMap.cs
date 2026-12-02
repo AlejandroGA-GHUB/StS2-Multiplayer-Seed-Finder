@@ -10,7 +10,12 @@ namespace Sts2.SeedFinder.Cli.Tools;
 /// </param>
 /// <param name="OurFile">Repo-relative path of the file that mirrors it.</param>
 /// <param name="Decides">What breaks if this changes and we do not follow. Shown to the fixer.</param>
-public sealed record Mirror(string GameType, string Method, string OurFile, string Decides);
+/// <param name="OnlyOn">
+/// The branch this method exists on, when the two differ. Null for a method both branches have.
+/// </param>
+public sealed record Mirror(
+    string GameType, string Method, string OurFile, string Decides,
+    Sts2.SeedFinder.Core.GameBranch? OnlyOn = null);
 
 /// <summary>
 /// The map from the game's code to ours.
@@ -99,9 +104,15 @@ public static class MirrorMap
             "rarity, pick and upgrade draws per offered card."),
 
         // ---- shops ----
+        // v0.113 split the relic slots out of PopulateRelicEntries, so each branch names its own.
         new("MegaCrit.Sts2.Core.Entities.Merchant.MerchantInventory", "GetDefaultRelicEntries",
             "src/Sts2.SeedFinder.Core/Acts/RunGenerator.cs",
-            "that the third slot is hardcoded to Shop rarity. The whole shop feature."),
+            "that the third slot is hardcoded to Shop rarity. The whole shop feature.",
+            Sts2.SeedFinder.Core.GameBranch.Beta),
+        new("MegaCrit.Sts2.Core.Entities.Merchant.MerchantInventory", "PopulateRelicEntries",
+            "src/Sts2.SeedFinder.Core/Acts/RunGenerator.cs",
+            "that the third slot is hardcoded to Shop rarity. The whole shop feature.",
+            Sts2.SeedFinder.Core.GameBranch.Main),
         new("MegaCrit.Sts2.Core.Factories.RelicFactory", "PullNextRelicFromBack",
             "src/Sts2.SeedFinder.Core/Acts/RunGenerator.cs",
             "that filling a shop slot draws no RNG."),
@@ -128,6 +139,10 @@ public static class MirrorMap
             "src/Sts2.SeedFinder.Core/Map/MapPathPruning.cs",
             "how pruned room types are put back, and the draws that costs."),
     ];
+
+    /// <summary>The mirrors a branch's game has: every shared one, plus its own.</summary>
+    public static Mirror[] On(Sts2.SeedFinder.Core.GameBranch? branch) =>
+        All.Where(m => m.OnlyOn is null || m.OnlyOn == branch).ToArray();
 
     /// <summary>Everything mirroring one of our files, for reporting a failure by file.</summary>
     public static IEnumerable<Mirror> For(string ourFile) =>

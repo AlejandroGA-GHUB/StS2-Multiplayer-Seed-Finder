@@ -113,6 +113,15 @@ public struct CardFilterParams
     /// <summary>The same for "NonCombatGeneration", the stream Neow's Bones shuffles on.</summary>
     public ulong NonCombatNameHash;
 
+    /// <summary><c>GameRules.OneDrawShuffle</c>: 1 on beta, 0 on main.</summary>
+    public int OneDrawShuffle;
+
+    /// <summary>
+    /// <c>GameRules.BonesOnNonCombatGeneration</c>: 1 on beta, where Neow's Bones shuffles on
+    /// NonCombatGeneration; 0 on main, where it shuffles on Rewards and so moves the fights.
+    /// </summary>
+    public int BonesOnNonCombat;
+
     /// <summary>CardRarityOdds' rare base, which Scarcity (A7+) halves. Resolved host-side.</summary>
     public float RareOdds;
 
@@ -330,14 +339,15 @@ public static class CardFilter
     }
 
     /// <summary>
-    /// Walk the Bones shuffle on <paramref name="nonCombat"/>, the player's NonCombatGeneration
-    /// stream, and return what the two relics it deals draw off Rewards when claimed. Every relic
-    /// that draws is followed through the swaps at once, in fixed fields rather than an array,
-    /// and the ones ending at 0 or 1 are the ones dealt.
+    /// Walk the Bones shuffle on <paramref name="stream"/> (the player's NonCombatGeneration on
+    /// beta, their Rewards on main) and return what the two relics it deals draw off Rewards when
+    /// claimed. Every relic that draws is followed through the swaps at once, in fixed fields
+    /// rather than an array, and the ones ending at 0 or 1 are the ones dealt. On main the swaps
+    /// are drawn off <paramref name="stream"/> itself, which is left past them.
     /// </summary>
-    private static int BonesClaimDraws(ref GpuRandom nonCombat, CardCriteriaView c, int at)
+    private static int BonesClaimDraws(ref GpuRandom stream, CardCriteriaView c, int at, int oneDraw)
     {
-        var rng = nonCombat.ShuffleStream();
+        var rng = stream.SwapStream(oneDraw);
         int length = c.BonesOfSlot[at];
         int count = c.BonesOfSlot[at + 1];
         int p0 = Tracked(c, at, count, 0), p1 = Tracked(c, at, count, 1), p2 = Tracked(c, at, count, 2);
@@ -353,6 +363,7 @@ public static class CardFilter
             p6 = Swapped(p6, n, k); p7 = Swapped(p7, n, k); p8 = Swapped(p8, n, k);
             p9 = Swapped(p9, n, k); p10 = Swapped(p10, n, k); p11 = Swapped(p11, n, k);
         }
+        if (oneDraw == 0) stream = rng;
 
         return Dealt(c, at, p0, 0) + Dealt(c, at, p1, 1) + Dealt(c, at, p2, 2)
              + Dealt(c, at, p3, 3) + Dealt(c, at, p4, 4) + Dealt(c, at, p5, 5)
@@ -740,13 +751,22 @@ public static class CardFilter
         var rng = GpuRandom.Named(unchecked(runSeed + (ulong)slot), p.RewardsNameHash);
 
         // Neow's Bones costs a different amount on every seed: whatever the two relics it deals
-        // draw when they are claimed. Which two is a shuffle on NonCombatGeneration, walked for
-        // real, and the claims are burned off Rewards.
+        // draw when they are claimed, and on main its shuffle too. Which two is a shuffle (on
+        // NonCombatGeneration on beta, on Rewards itself on main), walked for real, and the
+        // claims are burned off Rewards.
         int bonesAt = slot * BonesStride;
         if (criteria.BonesOfSlot[bonesAt] > 0)
         {
-            var nonCombat = GpuRandom.Named(unchecked(runSeed + (ulong)slot), p.NonCombatNameHash);
-            rng.Burn(BonesClaimDraws(ref nonCombat, criteria, bonesAt));
+            if (p.BonesOnNonCombat != 0)
+            {
+                var nonCombat = GpuRandom.Named(unchecked(runSeed + (ulong)slot), p.NonCombatNameHash);
+                rng.Burn(BonesClaimDraws(ref nonCombat, criteria, bonesAt, p.OneDrawShuffle));
+            }
+            else
+            {
+                int claims = BonesClaimDraws(ref rng, criteria, bonesAt, p.OneDrawShuffle);
+                rng.Burn(claims);
+            }
         }
 
         // Whatever that player's Neow pick already spent. Zero for the great majority of

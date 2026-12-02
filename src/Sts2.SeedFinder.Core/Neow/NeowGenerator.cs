@@ -74,8 +74,9 @@ public static class NeowGenerator
         //    player's pool and not another's in the same lobby.
         positives.RemoveAll(r => !ctx.IsAllowedFor(r, slot));
 
-        // 7. Shuffle (one draw, seeding the swaps' own stream) and take the first two.
-        Shuffle(positives, rng);
+        // 7. Shuffle (beta: one draw seeding the swaps' own stream; main: count - 1) and take
+        //    the first two.
+        ctx.Rules.Shuffle(rng, positives);
         return new NeowOffer(curse, positives[0], positives[1]);
     }
 
@@ -89,6 +90,4 @@ public static class NeowGenerator
     }
 
     private static void Remove(List<NeowRelic> list, string slug) => list.RemoveAll(r => r.Slug == slug);
-
-    private static void Shuffle<T>(List<T> list, Rng rng) => rng.UnstableShuffle(list);
 }

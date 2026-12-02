@@ -163,7 +163,8 @@ public sealed class GpuCardPools : IDisposable
     /// adds is per character, since a player playing a ticked character gains nothing.
     /// </param>
     public GpuCardPools(
-        Accelerator accelerator, IReadOnlyList<Character> characters,
+        Accelerator accelerator,
+        GameRules rules, IReadOnlyList<Character> characters,
         IReadOnlyList<UnlockState?> unlocksBySlot, bool isMultiplayer = true,
         IReadOnlyList<Character>? characterCardPools = null)
     {
@@ -189,7 +190,7 @@ public sealed class GpuCardPools : IDisposable
                 existing = pools.Count;
                 keys.Add((character, unlocks));
                 pools.Add(CardRewardGenerator.PoolFor(
-                    character, unlocks, isMultiplayer,
+                    rules, character, unlocks, isMultiplayer,
                     CharacterCardsModifier.AddedFor(character, characterCardPools)));
             }
             PoolOfSlot[slot] = existing;
@@ -201,7 +202,7 @@ public sealed class GpuCardPools : IDisposable
         for (int i = 0; i < pools.Count; i++)
         {
             var (character, unlocks) = keys[i];
-            ownLength.Add(CardRewardGenerator.PoolFor(character, unlocks, isMultiplayer).Length);
+            ownLength.Add(CardRewardGenerator.PoolFor(rules, character, unlocks, isMultiplayer).Length);
         }
 
         // The colourless pool, which All Star draws from. One per distinct unlock state rather
@@ -215,7 +216,7 @@ public sealed class GpuCardPools : IDisposable
             int at = colorlessKeys.FindIndex(k => ReferenceEquals(k.Unlocks, unlocks));
             if (at < 0)
             {
-                var colorless = CardRewardGenerator.ColorlessPool(unlocks, isMultiplayer);
+                var colorless = CardRewardGenerator.ColorlessPool(rules, unlocks, isMultiplayer);
                 colorlessKeys.Add((unlocks, pools.Count));
                 at = colorlessKeys.Count - 1;
                 pools.Add(colorless);
@@ -236,7 +237,7 @@ public sealed class GpuCardPools : IDisposable
                 k => k.Character == character && ReferenceEquals(k.Unlocks, unlocks));
             if (at < 0)
             {
-                var massive = NeowCardPayload.MassiveScrollPool(character, unlocks, isMultiplayer);
+                var massive = NeowCardPayload.MassiveScrollPool(rules, character, unlocks, isMultiplayer);
                 massiveKeys.Add((character, unlocks, pools.Count));
                 at = massiveKeys.Count - 1;
                 pools.Add(massive);
