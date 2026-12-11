@@ -206,7 +206,7 @@ Also `new Rng(Player, ModelId, mixin)` = `runSeed + slotIndex + hash(modelId) + 
 ### Two branches at once
 
 Steam ships main and beta as different builds at the same time (2026-11: main v0.111.1, beta
-v0.113.0, since 2026-12 v0.114.0), and one seed generates differently on each. Everything that differs is one
+v0.113.0, since 2026-12-11 v0.115.0), and one seed generates differently on each. Everything that differs is one
 `GameRules` instance per branch (`Core/GameRules.cs`), carried on `NeowContext.Rules` so every
 search, inspect and map names its branch. Nothing reads a global table any more.
 

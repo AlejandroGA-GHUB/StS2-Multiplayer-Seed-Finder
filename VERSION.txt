@@ -1,14 +1,13 @@
-v2.1.0
+v2.1.1
 
-Release Date: 12/01/2026
+Release Date: 12/11/2026
 
-v0.111.1 main and v0.114.0 beta steam releases
+v0.111.1 main and v0.115.0 beta steam releases
 
-# CHANGELOG
+# FIXES
 
-1. Both Steam branches are now supported in one download. Pick Main or Beta at the top of the
-left panel, and every search, seed breakdown and act map is predicted for that branch's game.
-The app starts on whichever branch Steam has installed, switching is instant, and searches run
-just as fast on either. The Fool is beta only, so switching to main drops it from your lobby
-and says so. Presets remember which branch they were saved on, and on the command line,
---branch main or --branch beta picks one.
+1. Predictions now match the v0.115.0 beta. Nothing that decides a seed changed in this patch, so
+seeds found for v0.114.0 still play the same way.
+
+2. repair.bat no longer crashes on v0.115.0 when it regenerates the data tables. The patch changed
+how the game builds an unlock state, which the table reader relied on.

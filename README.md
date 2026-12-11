@@ -14,7 +14,7 @@ solo player a genuine reason to utilize the tool outside of the multiplayer supp
 > Check out their website here for a great single player seeds alternative -> ([SearchTheSpire](https://searchthespire.app/)) 
 
 
-> Updated at **Slay the Spire 2 v0.111.1 (main) and v0.114.0 (beta)**. Predictions are
+> Updated at **Slay the Spire 2 v0.111.1 (main) and v0.115.0 (beta)**. Predictions are
 > version-specific, see [After a game patch](#after-a-game-patch). If a branch update can't be
 > fixed via repair.bat due to needing a direct code change, I or anyone submitting a
 > PR/Maintaining will try to have it updated ASAP.
@@ -439,7 +439,7 @@ has played for a while.
 
 ## Which Steam branch
 
-**Both.** Steam runs two builds side by side, main (v0.111.1) and beta (v0.114.0), and one seed
+**Both.** Steam runs two builds side by side, main (v0.111.1) and beta (v0.115.0), and one seed
 plays differently on each: v0.113 changed how a shuffle draws, what a treasure chest costs, where
 Neow's Bones draws from, and three map rules. The Fool exists only on beta. So the branch is an
 input like the player count, picked with the two buttons above the Lobby.

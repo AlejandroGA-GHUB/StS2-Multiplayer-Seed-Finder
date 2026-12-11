@@ -157,11 +157,21 @@ public sealed class GameModels
     {
         var unlockState = TypeNamed("MegaCrit.Sts2.Core.Unlocks.UnlockState");
         var modelId = TypeNamed("MegaCrit.Sts2.Core.Models.ModelId");
-        var ctor = unlockState.GetConstructors().First(c => c.GetParameters().Length == 3);
-        return ctor.Invoke([
-            AllEpochIds.Where(e => e != epochId).ToList(),
-            Array.CreateInstance(modelId, 0),
-            999_999_999,
-        ]);
+        // Found by shape (epochs, encounters seen, run count), not by parameter count: v0.115 added
+        // an optional fourth, wongoPoints, and a later patch may add more. Optional extras get their
+        // declared defaults, which is what the game's own callers pass.
+        var ctor = unlockState.GetConstructors().First(c =>
+        {
+            var p = c.GetParameters();
+            return p.Length >= 3
+                && p[0].ParameterType == typeof(IEnumerable<string>)
+                && p[2].ParameterType == typeof(int)
+                && p.Skip(3).All(x => x.HasDefaultValue);
+        });
+        object?[] args = ctor.GetParameters().Select(p => p.HasDefaultValue ? p.DefaultValue : null).ToArray();
+        args[0] = AllEpochIds.Where(e => e != epochId).ToList();
+        args[1] = Array.CreateInstance(modelId, 0);
+        args[2] = 999_999_999;
+        return ctor.Invoke(args);
     }
 }
