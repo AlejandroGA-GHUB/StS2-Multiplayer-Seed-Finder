@@ -105,7 +105,13 @@ one is NOT modelled; see *Treasure chests* in `docs/GAME_MECHANICS.md`. Oracle 1
 both branches, and `--verify-history` passes, with every vanilla solo v0.113.1 and v0.114.0 run
 matching.
 
-**Both Steam branches, one build** (2026-11-18): main v0.111.1 and beta v0.113.0 (now v0.114.0), picked per
+**Beta moved to v0.115.0** (2026-12-11) with nothing to port: every table and all 29 mirrored
+methods are identical to v0.114.0. The one break was tooling: `UnlockState` gained an optional
+fourth constructor parameter (`wongoPoints`, used only by an event's payout), so `--refresh` now
+finds that constructor by shape rather than by parameter count. Oracle 16/16, `--gpu-verify` both
+branches. No vanilla v0.115.0 run exists yet to check against.
+
+**Both Steam branches, one build** (2026-11-18): main v0.111.1 and beta v0.113.0 (now v0.115.0), picked per
 request (`?branch=`, `--branch`, the two buttons above the Lobby; default is the branch Steam has
 installed, read from `appmanifest_2868840.acf`'s `BetaKey` by `GameInstall.Branch`). Everything a
 branch changes is one `GameRules` (`Core/GameRules.cs`): its generated tables (`ActData.Main/Beta`,
@@ -232,7 +238,7 @@ dotnet run -c Release --project src\Sts2.SeedFinder.Cli -- --verify-history --ve
 
 **Run the Oracle after any change to Core, and after every game patch.** It loads the real
 `sts2.dll` and asserts our port still matches, for the branch Steam has installed (`--branch`
-forces one). All 16 pass on main v0.111.1 and beta v0.113.0 and v0.114.0; beta rules against main fail six,
+forces one). All 16 pass on main v0.111.1 and beta v0.113.0, v0.114.0 and v0.115.0; beta rules against main fail six,
 which is the Oracle telling the branches apart.
 
 **Run `--verify` after any change to `Core/Acts/` or `Core/Map/`.** It checks the act/boss/Ancient
@@ -285,7 +291,7 @@ Other documents: `docs/plan.md` (open queue, what shipped, and the reasoning beh
 accelerator), `docs/VERIFICATION.md` (what each harness proves), `docs/PATCH_RECOVERY.md`
 (what a user does after a patch).
 
-## Game facts (derived by decompiling v0.109.1; port re-confirmed against v0.114.0 by the Oracle)
+## Game facts (derived by decompiling v0.109.1; port re-confirmed against v0.115.0 by the Oracle)
 
 Install: `C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2\`
 Game logic: `data_sts2_windows_x86_64\sts2.dll` — 9.6 MB, **.NET 9, unobfuscated**.
